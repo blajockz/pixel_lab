@@ -1,0 +1,488 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getMe, signOut, type Me } from "@/lib/api";
+import { DEFAULT_PALETTE, constraintInfo } from "@/lib/catalog";
+import {
+  docToGrid,
+  dominantHue,
+  downloadDataUrl,
+  emptyDoc,
+  emptyGrid,
+  gridToDoc,
+  gridToPngDataUrl,
+  hueShades,
+  isEmptyGrid,
+  safeFilename,
+} from "@/lib/pixels";
+import { rulesFor } from "@/lib/rules";
+import { useLiveState } from "@/lib/use-live";
+import type { CanvasSize, Draft, PixelDoc } from "@/lib/types";
+import { Artwork } from "../artwork";
+import { Editor } from "../editor/editor";
+import { blankLayer, docStateFrom, resizedState, storedLayers, useDocument } from "../editor/use-document";
+import { N7gdLogo } from "../n7gd-logo";
+import { PixelIcon } from "../pixel-icon";
+import { Wordmark } from "../scene-shell";
+import { ChallengeTimer, Modal, Toast } from "../ui";
+import { CanvasSizeDialog } from "./canvas-size-dialog";
+import { CategoryTabs } from "./category-tabs";
+import { readLocalDraft, writeLocalDraft } from "./local-draft";
+import { SubmitDialog } from "./submit-dialog";
+import { STATUS_LABEL, useAutosave, type SaveStatus } from "./use-autosave";
+
+/** Newest copy between this device and the server. */
+function pickInitial(me: Me): { doc: PixelDoc; before: Draft["before"]; layers: Draft["layers"] } {
+  const id = me.participant.id;
+  const local = readLocalDraft(id);
+  const server = me.draft;
+  if (local && (!server || local.updatedAt >= server.updatedAt))
+    return { doc: local.doc, before: local.before, layers: local.layers ?? null };
+  if (server) {
+    writeLocalDraft(id, { ...server, synced: true });
+    return { doc: server.doc, before: server.before, layers: server.layers ?? null };
+  }
+  return { doc: emptyDoc(32), before: null, layers: null };
+}
+
+const STATUS_STYLE: Record<SaveStatus, string> = {
+  idle: "!bg-night-3 !text-cream",
+  saving: "!bg-cream",
+  saved: "!bg-success",
+  offline: "!bg-sun",
+};
+
+export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () => void }) {
+  const router = useRouter();
+  const participant = me.participant;
+  // The category can be changed from the studio (each brings its own kit).
+  const [category, setCategory] = useState(participant.category ?? "objects");
+  const [initial] = useState(() => pickInitial(me));
+  const [initialState] = useState(() => docStateFrom(initial.doc.size, docToGrid(initial.doc), initial.layers));
+  const doc = useDocument(initialState);
+  const grid = doc.composite;
+  const size = doc.size;
+  const { status, record } = useAutosave(participant.id, onUnauthorized);
+
+  // "Before constraint" version: the drawing as it was when the constraint was announced.
+  const [before, setBefore] = useState<Draft["before"]>(initial.before);
+  const beforeId = useRef(initial.before?.announcementId ?? null);
+  const latestDoc = useRef(initial.doc);
+  useEffect(() => {
+    latestDoc.current = gridToDoc(grid, size);
+  }, [grid, size]);
+  const live = useLiveState((s) => {
+    const id = s.constraint?.announcementId;
+    if (!id || beforeId.current === id) return;
+    beforeId.current = id;
+    const snapshot = { doc: latestDoc.current, announcementId: id };
+    setBefore(snapshot);
+    record(snapshot.doc, { before: snapshot, immediate: true });
+  });
+
+  const [primary, setPrimary] = useState(DEFAULT_PALETTE[2]);
+  const [secondary, setSecondary] = useState(DEFAULT_PALETTE[4]);
+  const [hue, setHue] = useState<{ announcementId: string; value: number } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [seenAnnouncement, setSeenAnnouncement] = useState(initial.before?.announcementId ?? null);
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [submission, setSubmission] = useState(me.submission);
+  const [guideVisible, setGuideVisible] = useState(true);
+  const [pausedGuide, setPausedGuide] = useState<PixelDoc | null>(null);
+  const [wasGuideActive, setWasGuideActive] = useState(false);
+  const [exportScale, setExportScale] = useState(16);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [sizeOpen, setSizeOpen] = useState(false);
+  const [dismissedAnnouncement, setDismissedAnnouncement] = useState<string | null>(null);
+
+  // Immediately kick out if the admin blocks or signs out this participant.
+  const liveVersion = live?.version;
+  useEffect(() => {
+    if (liveVersion === undefined) return;
+    let cancelled = false;
+    getMe().then(
+      (m) => {
+        if (!cancelled && !m) onUnauthorized();
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [liveVersion, onUnauthorized]);
+
+  // ---------------------------------------------------------- autosave
+  // Every change to the pixels or layers (not the selection) is saved.
+  const firstRender = useRef(true);
+  const { layers } = doc;
+  const docState = doc.state;
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    record(gridToDoc(grid, size), { layers: storedLayers(docState) });
+    // docState changes with the selection too; layers/size/grid are what matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layers, size, grid, record]);
+
+  // ---------------------------------------------------------- constraint
+  const constraint = live?.constraint ?? null;
+  const info = constraintInfo(constraint?.id);
+  const announcementId = constraint?.announcementId ?? null;
+
+  // One-hue default: the main hue of the drawing when the constraint arrived.
+  const defaultHue = useMemo(() => (before ? dominantHue(docToGrid(before.doc)) : 265), [before]);
+  const hueValue = hue && hue.announcementId === announcementId ? hue.value : defaultHue;
+  const rules = useMemo(() => rulesFor(constraint?.id, { hue: hueValue, customColors: [] }), [constraint?.id, hueValue]);
+  const restricted = rules.customAllowed ? null : rules.palette;
+  const activePrimary = restricted && !restricted.includes(primary) ? restricted[0] : primary;
+  const activeSecondary = restricted && !restricted.includes(secondary) ? restricted[Math.min(1, restricted.length - 1)] : secondary;
+  const compliance = rules.compliance(grid);
+
+  // ---------------------------------------------------------- guide
+  const g = live?.guide;
+  const guideActive = !!g?.active;
+  if (guideActive !== wasGuideActive) {
+    setWasGuideActive(guideActive);
+    if (!guideActive && pausedGuide) setPausedGuide(null);
+  }
+  const guideDoc = pausedGuide ?? g?.doc ?? null;
+  const guideLayer = useMemo(
+    () =>
+      g?.active && guideVisible && guideDoc
+        ? { grid: docToGrid(guideDoc), size: guideDoc.size, color: g.color, opacity: g.opacity }
+        : null,
+    [g, guideVisible, guideDoc],
+  );
+  // Reference image on the left: during the challenge, and whenever the
+  // speaker's demo is live (so it can be hidden or paused).
+  const showReference = live?.challenge.status === "running" || !!g?.active;
+
+  // ---------------------------------------------------------- actions
+  /** New blank canvas at the chosen size (one undoable step). */
+  function startFresh(to: CanvasSize) {
+    doc.commit({ size: to, layers: [blankLayer(to, "Layer 1")], active: 0, selection: null });
+    setSizeOpen(false);
+    setToast(`New ${to}×${to} canvas. Changed your mind? Press Undo (Ctrl+Z).`);
+  }
+
+  function resizeTo(to: CanvasSize) {
+    doc.commit(resizedState(doc.state, to));
+    setSizeOpen(false);
+    setToast(`Drawing resized to ${to}×${to}.`);
+  }
+
+  function applyFix() {
+    if (!rules.fix) return;
+    const fixed = rules.fix.apply(
+      doc.layers.map((l) => l.grid),
+      grid,
+      activePrimary,
+    );
+    doc.commit((s) => ({ layers: s.layers.map((l, i) => ({ ...l, grid: fixed[i] })) }));
+  }
+
+  function exportPng() {
+    downloadDataUrl(
+      gridToPngDataUrl(grid, size, exportScale),
+      `${safeFilename(`${participant.pseudonym}-${submission?.title ?? "pixel-lab"}`)}.png`,
+    );
+  }
+
+  const announcementOpen = !!constraint && announcementId !== seenAnnouncement;
+
+  return (
+    <div className="grid-bg flex min-h-dvh flex-col lg:h-dvh">
+      {/* ------------------------------------------------ top bar */}
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b-4 border-ink bg-night-2 px-3 py-2 sm:px-4">
+        <div className="flex items-center gap-3">
+          <N7gdLogo className="w-[64px]" />
+          <Wordmark size="sm" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="badge" title="Pseudonym">
+            <PixelIcon name="user" size={12} /> {participant.pseudonym}
+          </span>
+          <span className="badge !bg-night-3 !text-cream" title="Session ID">
+            {participant.sessionCode}
+          </span>
+          <CategoryTabs
+            value={category}
+            onChange={setCategory}
+            onMessage={setToast}
+            submitted={!!submission}
+            enabled={live?.categories}
+          />
+          <button
+            type="button"
+            className="badge cursor-pointer !bg-cyan hover:-translate-y-px"
+            onClick={() => setSizeOpen(true)}
+            title="Canvas size — click to change"
+            aria-label={`Canvas ${size} by ${size}. Change canvas size`}
+          >
+            <PixelIcon name="grid" size={12} /> Canvas {size}×{size}
+          </button>
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {live && <ChallengeTimer challenge={live.challenge} />}
+          <span className={`badge ${STATUS_STYLE[status]}`} role="status" aria-live="polite">
+            {STATUS_LABEL[status]}
+          </span>
+          {live?.galleryOpen && (
+            <Link href="/gallery" className="btn btn-sm btn-ghost">
+              <PixelIcon name="gallery" size={16} /> Gallery
+            </Link>
+          )}
+          <button type="button" className="btn btn-sm btn-magenta" onClick={() => setSubmitOpen(true)}>
+            <PixelIcon name="send" size={16} /> {submission ? "Submitted" : "Submit"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost !px-2"
+            onClick={() => setConfirmSignOut(true)}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <PixelIcon name="logout" size={16} />
+          </button>
+        </div>
+      </header>
+
+      {/* ------------------------------------------------ announcement from the team */}
+      {live?.announcement && live.announcement.id !== dismissedAnnouncement && (
+        <div
+          role="status"
+          className="flex items-center gap-3 border-b-4 border-ink bg-sun px-3 py-2 text-ink sm:px-4"
+        >
+          <PixelIcon name="bolt" size={18} />
+          <p className="min-w-0 flex-1 text-sm font-semibold">
+            <span className="font-pixel mr-2">Message from the team:</span>
+            {live.announcement.text}
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm shrink-0 !min-h-8"
+            onClick={() => setDismissedAnnouncement(live.announcement!.id)}
+            aria-label="Dismiss the message"
+          >
+            OK
+          </button>
+        </div>
+      )}
+
+      {/* ------------------------------------------------ maintenance (set by the administrator) */}
+      {live?.maintenance.on && (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-[#0b0820]/85 p-4" role="alertdialog" aria-labelledby="pause-title">
+          <div className="panel pop-in w-full max-w-md text-center">
+            <div className="panel-header justify-center">
+              <PixelIcon name="pause" size={16} />
+              <h2 id="pause-title">Studio paused</h2>
+            </div>
+            <div className="space-y-3 p-5">
+              <p className="text-lg leading-relaxed">{live.maintenance.message}</p>
+              <p className="text-sm text-muted">Your work is saved. This screen disappears by itself when the studio reopens.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------ editor */}
+      <main className="flex min-h-0 flex-1 p-2 sm:p-3">
+        <Editor
+          doc={doc}
+          primary={activePrimary}
+          secondary={activeSecondary}
+          onPrimary={setPrimary}
+          onSecondary={setSecondary}
+          restrictedPalette={restricted}
+          canUse={rules.check}
+          forceSymmetry={rules.forceMirror}
+          guide={guideLayer}
+          onMessage={setToast}
+          category={category}
+          notice={
+            info && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-[3px] border-ink bg-magenta px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820]">
+                <PixelIcon name="bolt" size={20} />
+                <div className="min-w-0 flex-1">
+                  <p className="font-pixel font-bold">Constraint: {info.name}</p>
+                  <p className="text-sm">{info.instruction}</p>
+                  {compliance && <p className="mt-0.5 text-sm font-semibold">⚠ {compliance}</p>}
+                </div>
+                {rules.fix && (
+                  <button type="button" className="btn btn-sm" onClick={applyFix}>
+                    {rules.fix.label}
+                  </button>
+                )}
+              </div>
+            )
+          }
+          colorExtras={
+            <>
+              {rules.control === "hue" && (
+                <div className="mt-3">
+                  <label htmlFor="hue" className="label text-sm">
+                    Your hue
+                  </label>
+                  <input
+                    id="hue"
+                    type="range"
+                    min={0}
+                    max={359}
+                    value={hueValue}
+                    onChange={(e) => {
+                      const value = Number(e.target.value);
+                      setHue({ announcementId: announcementId!, value });
+                      setPrimary(hueShades(value)[3]);
+                      setSecondary(hueShades(value)[1]);
+                    }}
+                    className="w-full accent-magenta"
+                    style={{ background: "linear-gradient(90deg,#f33,#fd3,#3f6,#3ff,#36f,#f3f,#f33)" }}
+                  />
+                </div>
+              )}
+              {rules.control === "silhouette" && (
+                <p className="mt-3 text-xs text-lilac">Pick one colour; transparency is your second &quot;colour&quot;.</p>
+              )}
+            </>
+          }
+          reference={
+            showReference ? (
+              <div className="space-y-2">
+                {guideDoc ? (
+                  <Artwork doc={guideDoc} label="The speaker's demo drawing" className="mx-auto w-full max-w-[13rem]" />
+                ) : (
+                  <p className="border-2 border-dashed border-night-3 p-3 text-center text-xs text-lilac">
+                    The speaker hasn&apos;t shared a demo yet.
+                  </p>
+                )}
+                <p className="text-[0.7rem] text-lilac">
+                  Speaker&apos;s demo{g?.active ? ", also shown faintly on your canvas (you can't edit it)" : ""}.
+                </p>
+                {g?.active && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button type="button" className="btn btn-sm btn-ghost !text-xs" onClick={() => setGuideVisible((v) => !v)}>
+                      <PixelIcon name={guideVisible ? "eyeOff" : "eye"} size={12} />
+                      {guideVisible ? "Hide on canvas" : "Show on canvas"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost !text-xs"
+                      onClick={() => setPausedGuide((p) => (p ? null : (g?.doc ?? emptyDoc(size))))}
+                    >
+                      <PixelIcon name={pausedGuide ? "play" : "pause"} size={12} />
+                      {pausedGuide ? "Resume" : "Pause"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : null
+          }
+          pageControls={
+            <>
+              <select
+                aria-label="Export scale"
+                className="input !min-h-8 !w-auto !py-0 !pl-1.5 text-xs"
+                value={exportScale}
+                onChange={(e) => setExportScale(Number(e.target.value))}
+              >
+                {[1, 8, 16, 32].map((s) => (
+                  <option key={s} value={s}>
+                    ×{s} ({size * s}px)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="flex min-h-8 shrink-0 items-center gap-1 border-2 border-ink bg-cream px-2 text-xs font-semibold text-ink disabled:opacity-40"
+                onClick={exportPng}
+                disabled={isEmptyGrid(grid)}
+              >
+                <PixelIcon name="download" size={13} /> Export PNG
+              </button>
+            </>
+          }
+          menuExtras={{
+            edit: [
+              "separator",
+              {
+                label: "Clear everything",
+                icon: "trash",
+                danger: true,
+                disabled: isEmptyGrid(grid),
+                onSelect: () => doc.commit((s) => ({ layers: s.layers.map((l) => ({ ...l, grid: emptyGrid(s.size) })), selection: null })),
+              },
+            ],
+            image: [{ label: "Canvas size…", icon: "grid", onSelect: () => setSizeOpen(true) }],
+          }}
+        />
+      </main>
+
+      {/* ------------------------------------------------ dialogs */}
+      <Modal open={announcementOpen} onClose={() => setSeenAnnouncement(announcementId)} title="Surprise constraint!" icon="bolt" tone="magenta">
+        {info && (
+          <div className="space-y-4">
+            <p className="pixel-title text-center text-4xl">{info.name}</p>
+            <p className="text-center text-lg leading-relaxed">{info.instruction}</p>
+            <p className="border-2 border-dashed border-ink bg-cream-2 p-3 text-sm">
+              Don&apos;t start over: adapt your drawing. A copy of your work <strong>before the constraint</strong> has been saved for
+              the before/after comparison.
+              {info.kind === "creative" ? " This is a creative instruction: no tool is locked." : ""}
+            </p>
+            <button type="button" className="btn btn-primary w-full" onClick={() => setSeenAnnouncement(announcementId)} autoFocus>
+              Challenge accepted
+            </button>
+          </div>
+        )}
+      </Modal>
+
+      <SubmitDialog
+        open={submitOpen}
+        onClose={() => setSubmitOpen(false)}
+        participant={{ ...participant, category }}
+        grid={grid}
+        size={size}
+        before={before && announcementId === before.announcementId && before.doc.data.some((k) => k > 0) ? before.doc : null}
+        constraintName={info?.name ?? null}
+        compliance={compliance}
+        submissionsOpen={!!live?.submissionsOpen}
+        submission={submission}
+        onSubmitted={(s) => setSubmission(s)}
+        onUnauthorized={onUnauthorized}
+      />
+
+      <Modal open={confirmSignOut} onClose={() => setConfirmSignOut(false)} title="Sign out?" icon="logout">
+        <p className="mb-4 leading-relaxed">Your work is saved. You can come back on any device with your phone number.</p>
+        <div className="flex justify-end gap-3">
+          <button type="button" className="btn" onClick={() => setConfirmSignOut(false)}>
+            Stay
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={async () => {
+              await signOut();
+              router.replace("/");
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      </Modal>
+
+      <CanvasSizeDialog
+        open={sizeOpen}
+        onClose={() => setSizeOpen(false)}
+        size={size}
+        hasWork={!isEmptyGrid(grid) || doc.layers.length > 1}
+        onStartFresh={startFresh}
+        onResize={resizeTo}
+      />
+
+      <Toast message={toast} onDone={() => setToast(null)} />
+    </div>
+  );
+}

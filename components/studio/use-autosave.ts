@@ -1,0 +1,96 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, saveDraft } from "@/lib/api";
+import type { Draft, PixelDoc } from "@/lib/types";
+import { readLocalDraft, writeLocalDraft, type LocalDraft } from "./local-draft";
+
+export type SaveStatus = "saved" | "saving" | "offline" | "idle";
+
+const DEBOUNCE = 900;
+const RETRY = 8000;
+
+/**
+ * Autosave: every change is written to this device at once, then sent to the
+ * server shortly after the last gesture. If that fails the work stays local
+ * and is re-sent when the connection comes back.
+ */
+export function useAutosave(participantId: string, onUnauthorized: () => void) {
+  const [status, setStatus] = useState<SaveStatus>("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlight = useRef(false);
+
+  const sync = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      // Loops if the drawing changed while a save was in progress.
+      for (;;) {
+        const local = readLocalDraft(participantId);
+        if (!local || local.synced) return;
+        setStatus("saving");
+        try {
+          await saveDraft({ doc: local.doc, updatedAt: local.updatedAt, before: local.before, layers: local.layers ?? null });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) onUnauthorized();
+          setStatus("offline");
+          return;
+        }
+        const now = readLocalDraft(participantId);
+        if (now && now.updatedAt === local.updatedAt && now.before?.announcementId === local.before?.announcementId) {
+          writeLocalDraft(participantId, { ...now, synced: true });
+          setStatus("saved");
+          return;
+        }
+      }
+    } finally {
+      inFlight.current = false;
+    }
+  }, [participantId, onUnauthorized]);
+
+  /** Records a change. `before` replaces the "before constraint" snapshot. */
+  const record = useCallback(
+    (doc: PixelDoc, opts?: { before?: Draft["before"]; layers?: Draft["layers"]; immediate?: boolean }) => {
+      const prev = readLocalDraft(participantId);
+      const next: LocalDraft = {
+        doc,
+        updatedAt: Date.now(),
+        before: opts?.before !== undefined ? opts.before : (prev?.before ?? null),
+        layers: opts?.layers !== undefined ? opts.layers : (prev?.layers ?? null),
+        synced: false,
+      };
+      writeLocalDraft(participantId, next);
+      setStatus((s) => (s === "offline" ? "offline" : "saving"));
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(sync, opts?.immediate ? 0 : DEBOUNCE);
+    },
+    [participantId, sync],
+  );
+
+  // Send anything left from a previous visit; retry when back online and
+  // periodically while offline.
+  useEffect(() => {
+    const initial = setTimeout(sync, 0);
+    const onOnline = () => void sync();
+    window.addEventListener("online", onOnline);
+    const id = setInterval(() => {
+      const local = readLocalDraft(participantId);
+      if (local && !local.synced) void sync();
+    }, RETRY);
+    return () => {
+      clearTimeout(initial);
+      window.removeEventListener("online", onOnline);
+      clearInterval(id);
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [participantId, sync]);
+
+  return { status, record };
+}
+
+export const STATUS_LABEL: Record<SaveStatus, string> = {
+  idle: "Ready",
+  saving: "Saving…",
+  saved: "Saved",
+  offline: "Offline — saved on this device",
+};

@@ -1,0 +1,177 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import splashArt from "@/public/brand/splash.webp";
+import sceneArt from "@/public/brand/scene.webp";
+import { N7gdLogo } from "./n7gd-logo";
+
+const MIN_DURATION = 2400;
+/** The bar always completes after this long, even if a preload hangs. */
+const MAX_DURATION = 6000;
+
+/**
+ * First screen. The artwork is shown exactly as designed; its loading bar and
+ * caption are rendered live on top of it (same position, % of the 1600×900
+ * artwork) and turn into the "Get Started" button once everything is ready.
+ */
+export function Splash() {
+  const router = useRouter();
+  const [progress, setProgress] = useState(0);
+  const [ready, setReady] = useState(false);
+  const buttonRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const minDuration = reduced ? 300 : MIN_DURATION;
+
+    // Real work: the next screen, its artwork and the fonts.
+    const preload = (src: string) =>
+      new Promise<void>((resolve) => {
+        const img = new window.Image();
+        img.onload = img.onerror = () => resolve();
+        img.src = src;
+      });
+    let done = 0;
+    const tasks = [
+      preload(sceneArt.src),
+      document.fonts.ready.then(() => undefined),
+      Promise.resolve(router.prefetch("/access")),
+    ];
+    tasks.forEach((t) => t.then(() => done++));
+
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      if (cancelled) return;
+      const time = Math.min(1, (now - start) / minDuration);
+      if (now - start > MAX_DURATION) done = tasks.length;
+      const work = (done + 1) / (tasks.length + 1);
+      // Ease out, and never run ahead of the real work by more than a step.
+      const eased = 1 - Math.pow(1 - time, 2.2);
+      const value = Math.min(eased, work + 0.15);
+      setProgress(value);
+      if (time >= 1 && done === tasks.length) {
+        setProgress(1);
+        setReady(true);
+        return;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [router]);
+
+  useEffect(() => {
+    if (ready) buttonRef.current?.focus();
+  }, [ready]);
+
+  const percent = Math.round(progress * 100);
+
+  return (
+    <main className="fixed inset-0 overflow-hidden bg-night">
+      {/* Fills the bands above/below the artwork on tall (phone) screens. */}
+      <Image
+        src={splashArt}
+        alt=""
+        aria-hidden
+        fill
+        sizes="100vw"
+        className="scale-110 object-cover opacity-70 blur-xl"
+      />
+
+      <div className="stage" style={{ containerType: "size" }}>
+        <Image
+          src={splashArt}
+          alt="Pixel Lab — Create, Draw, Play. A pixel art palette above a night lake, with a blossoming tree and a cosy cabin."
+          fill
+          preload
+          sizes="(max-aspect-ratio: 16/9) 200vw, 100vw"
+          className="select-none"
+          draggable={false}
+        />
+
+        {/* Loading bar, drawn where the artwork's bar was. */}
+        {!ready && (
+          <div
+            role="progressbar"
+            aria-label="Loading Pixel Lab"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="absolute"
+            style={{ left: "31.1%", top: "70.3%", width: "37.8%", height: "5.9%" }}
+          >
+            <div
+              className="relative h-full w-full overflow-hidden"
+              style={{
+                background: "#15104d",
+                border: "0.45cqw solid #0b0820",
+                borderRadius: "1.6cqw",
+                boxShadow: "inset 0 0 0 0.2cqw #2a1f7a",
+              }}
+            >
+              <div
+                className="absolute inset-y-0 left-0"
+                style={{
+                  width: `${percent}%`,
+                  background: "linear-gradient(#c9a2ff 0 22%, #9445ff 22% 78%, #7a33e0 78%)",
+                  borderRadius: "1.2cqw",
+                  transition: "width 90ms steps(3)",
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {ready && (
+          <div
+            className="pop-in absolute flex -translate-x-1/2 -translate-y-1/2 justify-center"
+            style={{ left: "50%", top: "73.3%" }}
+          >
+            {/* A real link: works even before the page's scripts have started. */}
+            <Link
+              ref={buttonRef}
+              href="/access"
+              className="btn btn-primary"
+              style={{
+                width: "max(37.8cqw, 15rem)",
+                minHeight: "max(5.6cqw, 3.25rem)",
+                fontSize: "max(2.3cqw, 1.3rem)",
+                letterSpacing: "0.08em",
+              }}
+            >
+              GET STARTED
+            </Link>
+          </div>
+        )}
+
+        <p
+          className="font-pixel absolute -translate-x-1/2 whitespace-nowrap text-center"
+          style={{
+            left: "50%",
+            top: ready ? "81.5%" : "77.4%",
+            fontSize: ready ? "max(1.35cqw, 0.85rem)" : "max(2.05cqw, 0.9rem)",
+            color: "#e9dcff",
+            textShadow: "0 0.2cqw 0 #0b0820",
+          }}
+          aria-live="polite"
+        >
+          {ready ? "Registered participants only" : "Loading…"}
+        </p>
+      </div>
+
+      {/* N7GD club logo */}
+      <div className="absolute left-1/2 top-4 flex -translate-x-1/2 flex-col items-center gap-1 sm:left-6 sm:top-6 sm:translate-x-0 sm:items-start">
+        <N7gdLogo preload className="w-[132px] sm:w-[clamp(140px,13vw,230px)]" />
+        <span className="font-pixel text-[0.7rem] tracking-[0.25em] text-cyan/90 sm:text-xs">PRESENTS</span>
+      </div>
+    </main>
+  );
+}
