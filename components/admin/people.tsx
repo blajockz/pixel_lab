@@ -260,13 +260,13 @@ export function RegistrationsAdmin({ snap, act, ask }: { snap: AdminSnapshot; ac
       <div className="grid gap-3 md:grid-cols-2">
         <Switch
           checked={snap.state.registrationOpen}
-          onChange={(v) => act(() => adminUpdatePlatform({ registrationOpen: v }), `Registration ${v ? "opened" : "closed"}`)}
+          onChange={(v) => act(() => adminUpdatePlatform({ registrationOpen: v }), `Registration ${v ? "opened" : "closed"}`, { registrationOpen: v })}
           label="Registration desk open"
           description="When off, /register shows “Registration closed”."
         />
         <Switch
           checked={snap.state.checkInOpen}
-          onChange={(v) => act(() => adminUpdatePlatform({ checkInOpen: v }), `Check-in ${v ? "opened" : "closed"}`)}
+          onChange={(v) => act(() => adminUpdatePlatform({ checkInOpen: v }), `Check-in ${v ? "opened" : "closed"}`, { checkInOpen: v })}
           label="Check-in open"
           description="When off, nobody new can enter on /access."
         />
@@ -383,7 +383,7 @@ function ParticipantForm({ p, onClose, act }: { p: AdminParticipant; onClose: ()
     <form
       noValidate
       className="space-y-4"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         setError(null);
         const changedName = pseudonym !== (p.pseudonym ?? "");
@@ -392,7 +392,7 @@ function ParticipantForm({ p, onClose, act }: { p: AdminParticipant; onClose: ()
           setError("A pseudonym needs at least 2 characters.");
           return;
         }
-        const ok = act(
+        const ok = await act(
           () =>
             adminUpdateParticipant(p.id, {
               pseudonym: changedName ? pseudonym : undefined,

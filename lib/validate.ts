@@ -23,7 +23,13 @@ export function parsePixelDoc(value: unknown): PixelDoc | null {
 
 export function cleanText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
-  return value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return value
+    // Strip ASCII/C1 control chars, zero-width chars, and Unicode BiDi overrides.
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
 export type FieldErrors = Partial<Record<keyof RegistrationInput, string>>;

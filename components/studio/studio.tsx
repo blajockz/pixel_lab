@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { getMe, type Me } from "@/lib/api";
+import { getMe, serverNow, type Me } from "@/lib/api";
 import { emptyDoc } from "@/lib/pixels";
 import { SceneShell } from "../scene-shell";
 import { readLocalDraft, writeLocalDraft } from "./local-draft";
@@ -60,7 +60,7 @@ export function Studio() {
           onDone={(p, size) => {
             // Start the chosen canvas unless some work already exists.
             if (!me.draft && !readLocalDraft(p.id)) {
-              writeLocalDraft(p.id, { doc: emptyDoc(size), updatedAt: Date.now(), before: null, synced: false });
+              writeLocalDraft(p.id, { doc: emptyDoc(size), updatedAt: serverNow(), before: null, synced: false });
             }
             setMe({ ...me, participant: p });
           }}

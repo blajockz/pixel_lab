@@ -76,14 +76,14 @@ function EditArtworkForm({ s, onClose, act }: { s: AdminSubmission; onClose: () 
     <form
       noValidate
       className="space-y-4"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         setError(null);
         if (title.replace(/\s+/g, " ").trim().length < 2) {
           setError("A title needs at least 2 characters.");
           return;
         }
-        if (act(() => adminUpdateSubmission(s.id, { title, category }), "Artwork updated")) onClose();
+        if (await act(() => adminUpdateSubmission(s.id, { title, category }), "Artwork updated")) onClose();
       }}
     >
       <div className="mx-auto w-40">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, saveDraft } from "@/lib/api";
+import { ApiError, saveDraft, serverNow } from "@/lib/api";
 import type { Draft, PixelDoc } from "@/lib/types";
 import { readLocalDraft, writeLocalDraft, type LocalDraft } from "./local-draft";
 
@@ -15,7 +15,11 @@ const RETRY = 8000;
  * server shortly after the last gesture. If that fails the work stays local
  * and is re-sent when the connection comes back.
  */
-export function useAutosave(participantId: string, onUnauthorized: () => void) {
+export function useAutosave(
+  participantId: string,
+  onUnauthorized: () => void,
+  onServerNewer?: (serverUpdatedAt: number) => void,
+) {
   const [status, setStatus] = useState<SaveStatus>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef(false);
@@ -29,11 +33,18 @@ export function useAutosave(participantId: string, onUnauthorized: () => void) {
         const local = readLocalDraft(participantId);
         if (!local || local.synced) return;
         setStatus("saving");
+        let res: { updatedAt: number };
         try {
-          await saveDraft({ doc: local.doc, updatedAt: local.updatedAt, before: local.before, layers: local.layers ?? null });
+          res = await saveDraft({ doc: local.doc, updatedAt: local.updatedAt, before: local.before, layers: local.layers ?? null });
         } catch (err) {
           if (err instanceof ApiError && err.status === 401) onUnauthorized();
           setStatus("offline");
+          return;
+        }
+        // Server kept a newer copy (another device or admin clear): do not mark stale local data as saved.
+        if (res.updatedAt > local.updatedAt) {
+          setStatus("idle");
+          onServerNewer?.(res.updatedAt);
           return;
         }
         const now = readLocalDraft(participantId);
@@ -46,7 +57,7 @@ export function useAutosave(participantId: string, onUnauthorized: () => void) {
     } finally {
       inFlight.current = false;
     }
-  }, [participantId, onUnauthorized]);
+  }, [participantId, onUnauthorized, onServerNewer]);
 
   /** Records a change. `before` replaces the "before constraint" snapshot. */
   const record = useCallback(
@@ -54,7 +65,8 @@ export function useAutosave(participantId: string, onUnauthorized: () => void) {
       const prev = readLocalDraft(participantId);
       const next: LocalDraft = {
         doc,
-        updatedAt: Date.now(),
+        // Server clock: compared with the server's own timestamps (admin clears).
+        updatedAt: Math.max(serverNow(), (prev?.updatedAt ?? 0) + 1),
         before: opts?.before !== undefined ? opts.before : (prev?.before ?? null),
         layers: opts?.layers !== undefined ? opts.layers : (prev?.layers ?? null),
         synced: false,

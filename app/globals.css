@@ -289,6 +289,26 @@ body {
     outline-offset: 3px;
   }
 
+  /* Admin dashboard: every clickable control shows the pointing hand
+     (Tailwind v4 leaves plain buttons, switches and selects on the arrow). */
+  .admin-ui
+    :is(
+      button,
+      a[href],
+      select,
+      summary,
+      [role="button"],
+      [role="switch"],
+      [role="tab"],
+      label:has(> input:is([type="checkbox"], [type="radio"], [type="file"])),
+      input:is([type="checkbox"], [type="radio"], [type="file"], [type="color"], [type="range"])
+    ):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+  .admin-ui :is(button, select, input):disabled {
+    cursor: not-allowed;
+  }
+
   /* ---------------------------------------------------------- misc */
   .grid-bg {
     background-color: var(--color-night);

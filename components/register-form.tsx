@@ -41,8 +41,10 @@ export function RegisterForm() {
     if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
   };
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Honeypot: people never see this field; naive bots fill it in.
+    const website = String(new FormData(e.currentTarget).get("website") ?? "");
     setFormError(null);
     setSuccess(null);
     const local = parseRegistration(values);
@@ -53,7 +55,7 @@ export function RegisterForm() {
     }
     setBusy(true);
     try {
-      const { firstName } = await register(values);
+      const { firstName } = await register(website ? { ...values, website } : values);
       setValues(EMPTY);
       setErrors({});
       setSuccess((prev) => ({ name: firstName, at: (prev?.at ?? 0) + 1 }));
@@ -125,6 +127,10 @@ export function RegisterForm() {
       </div>
 
       <form onSubmit={onSubmit} noValidate className="grid gap-4 p-5 sm:grid-cols-2 sm:p-6">
+        <div aria-hidden="true" className="pointer-events-none absolute -left-[9999px] h-px w-px overflow-hidden opacity-0">
+          <label htmlFor="reg-website">Website (leave empty)</label>
+          <input id="reg-website" name="website" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
+        </div>
         <div className="sm:col-span-2">
           <label htmlFor="reg-fullName" className="label">
             Full name

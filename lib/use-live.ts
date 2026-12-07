@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { subscribeLive } from "./api";
+import { serverNow, subscribeLive } from "./api";
 import type { ChallengeState, EventState } from "./types";
 
 /**
@@ -25,11 +25,11 @@ export function useLiveState(onState?: (state: EventState) => void): EventState 
   return state;
 }
 
-/** Re-renders every `ms` milliseconds; returns the current time. */
+/** Re-renders every `ms` milliseconds; returns the current time (server clock). */
 export function useNow(ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), ms);
+    const id = setInterval(() => setNow(serverNow()), ms);
     return () => clearInterval(id);
   }, [ms]);
   return now;

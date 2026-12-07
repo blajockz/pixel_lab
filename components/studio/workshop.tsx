@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getMe, signOut, type Me } from "@/lib/api";
 import { DEFAULT_PALETTE, constraintInfo } from "@/lib/catalog";
 import {
@@ -29,14 +29,18 @@ import { Wordmark } from "../scene-shell";
 import { ChallengeTimer, Modal, Toast } from "../ui";
 import { CanvasSizeDialog } from "./canvas-size-dialog";
 import { CategoryTabs } from "./category-tabs";
-import { readLocalDraft, writeLocalDraft } from "./local-draft";
+import { clearLocalDraft, forgetSyncedLocalDraft, readLocalDraft, writeLocalDraft } from "./local-draft";
 import { SubmitDialog } from "./submit-dialog";
 import { STATUS_LABEL, useAutosave, type SaveStatus } from "./use-autosave";
 
-/** Newest copy between this device and the server. */
+/** Newest copy between this device and the server (respecting admin clears). */
 function pickInitial(me: Me): { doc: PixelDoc; before: Draft["before"]; layers: Draft["layers"] } {
   const id = me.participant.id;
-  const local = readLocalDraft(id);
+  let local = readLocalDraft(id);
+  if (local && me.draftClearedAt > 0 && local.updatedAt < me.draftClearedAt) {
+    clearLocalDraft(id);
+    local = null;
+  }
   const server = me.draft;
   if (local && (!server || local.updatedAt >= server.updatedAt))
     return { doc: local.doc, before: local.before, layers: local.layers ?? null };
@@ -64,7 +68,12 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const doc = useDocument(initialState);
   const grid = doc.composite;
   const size = doc.size;
-  const { status, record } = useAutosave(participant.id, onUnauthorized);
+  const lastClearedAt = useRef(me.draftClearedAt);
+  const [toast, setToast] = useState<string | null>(null);
+  const onServerNewer = useCallback(() => {
+    setToast("A newer version exists on the server. Reload the page to sync.");
+  }, []);
+  const { status, record } = useAutosave(participant.id, onUnauthorized, onServerNewer);
 
   // "Before constraint" version: the drawing as it was when the constraint was announced.
   const [before, setBefore] = useState<Draft["before"]>(initial.before);
@@ -85,7 +94,6 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [primary, setPrimary] = useState(DEFAULT_PALETTE[2]);
   const [secondary, setSecondary] = useState(DEFAULT_PALETTE[4]);
   const [hue, setHue] = useState<{ announcementId: string; value: number } | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [seenAnnouncement, setSeenAnnouncement] = useState(initial.before?.announcementId ?? null);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submission, setSubmission] = useState(me.submission);
@@ -97,21 +105,33 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [sizeOpen, setSizeOpen] = useState(false);
   const [dismissedAnnouncement, setDismissedAnnouncement] = useState<string | null>(null);
 
-  // Immediately kick out if the admin blocks or signs out this participant.
+  // Immediately kick out if the admin blocks or signs out this participant,
+  // and clear local canvas if the admin cleared their draft.
   const liveVersion = live?.version;
   useEffect(() => {
     if (liveVersion === undefined) return;
     let cancelled = false;
     getMe().then(
       (m) => {
-        if (!cancelled && !m) onUnauthorized();
+        if (cancelled) return;
+        if (!m) {
+          onUnauthorized();
+          return;
+        }
+        if (m.draftClearedAt > lastClearedAt.current) {
+          lastClearedAt.current = m.draftClearedAt;
+          clearLocalDraft(participant.id);
+          doc.commit({ size, layers: [blankLayer(size, "Layer 1")], active: 0, selection: null });
+          setToast("Your drawing was cleared by the team.");
+        }
       },
       () => {},
     );
     return () => {
       cancelled = true;
     };
-  }, [liveVersion, onUnauthorized]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveVersion, onUnauthorized, participant.id]);
 
   // ---------------------------------------------------------- autosave
   // Every change to the pixels or layers (not the selection) is saved.
@@ -465,6 +485,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
             className="btn btn-danger"
             onClick={async () => {
               await signOut();
+              forgetSyncedLocalDraft(participant.id);
               router.replace("/");
             }}
           >

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ApiError, getGallery, getMe, isOrganizerSignedIn, vote } from "@/lib/api";
+import { ApiError, getGallery, getMe, getTeamRole, vote } from "@/lib/api";
 import { CATEGORIES, categoryName, constraintInfo } from "@/lib/catalog";
 import { useLiveState } from "@/lib/use-live";
 import type { CategoryId, GalleryEntry, GalleryResponse } from "@/lib/types";
@@ -123,8 +123,8 @@ export function Gallery() {
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
-    const org = isOrganizerSignedIn();
-    getMe().then((me) => {
+    Promise.all([getTeamRole(), getMe().catch(() => null)]).then(([role, me]) => {
+      const org = role !== null;
       setOrganizer(org);
       setHasParticipant(!!me);
       if (!me && !org) router.replace("/access");

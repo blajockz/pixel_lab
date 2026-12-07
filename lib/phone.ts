@@ -8,9 +8,14 @@ export function normalizePhone(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
   if (/[^\d\s+().\-/]/.test(trimmed)) return null;
+  // '+' is only valid as the leading international prefix.
+  const plusIndex = trimmed.indexOf("+");
+  if (plusIndex > 0 || (plusIndex === 0 && trimmed.indexOf("+", 1) !== -1)) return null;
+
   let digits = trimmed.replace(/\D/g, "");
   const international = trimmed.startsWith("+") || digits.startsWith("00");
   if (digits.startsWith("00")) digits = digits.slice(2);
+  if (!digits || /^0+$/.test(digits)) return null;
 
   // Moroccan numbers: +212 6XXXXXXXX or +212 06XXXXXXXX → 06XXXXXXXX
   if (digits.startsWith(MOROCCO) && digits.length === 12) {
@@ -22,8 +27,8 @@ export function normalizePhone(input: string): string | null {
   if (!international && digits.length === 10 && digits.startsWith("0")) {
     return digits;
   }
-  // Other international numbers (E.164 allows up to 15 digits).
-  if (international && digits.length >= 8 && digits.length <= 15) {
+  // Other international numbers (E.164 allows 8–15 digits, never leading 0).
+  if (international && !digits.startsWith("0") && digits.length >= 8 && digits.length <= 15) {
     return "+" + digits;
   }
   return null;

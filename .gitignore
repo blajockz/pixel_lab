@@ -42,3 +42,6 @@ next-env.d.ts
 
 # ...except the template without secrets
 !.env.example
+
+# Supabase CLI cache (link info, versions)
+supabase/.temp/

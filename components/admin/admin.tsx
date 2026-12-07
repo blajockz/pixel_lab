@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   adminSignIn,
@@ -10,13 +10,14 @@ import {
   getAdminSnapshot,
   isAdminSignedIn,
   patchState,
-  subscribeData,
   type AdminSnapshot,
   type Overview,
+  type PlatformPatch,
   type StatePatch,
 } from "@/lib/api";
 import { CATEGORIES, categoryName, constraintInfo } from "@/lib/catalog";
 import type { EventState } from "@/lib/types";
+import { useLiveState } from "@/lib/use-live";
 import { N7gdLogo } from "../n7gd-logo";
 import { Artworks, Card, LiveControl, Stat } from "../organizer/organizer";
 import { GuidePanel } from "../organizer/guide-panel";
@@ -24,8 +25,9 @@ import { PixelIcon, type IconName } from "../pixel-icon";
 import { SceneShell, Wordmark } from "../scene-shell";
 import { ChallengeTimer, Switch, Toast } from "../ui";
 import { ArtworksAdmin, VotesAdmin } from "./content";
+import { FeedbackAdmin } from "./feedback";
 import { ParticipantsAdmin, RegistrationsAdmin } from "./people";
-import { ActivityAdmin, DataAdmin, SettingsAdmin } from "./settings";
+import { ActivityAdmin, DataAdmin, SecurityAdmin, SettingsAdmin } from "./settings";
 import { ConfirmDialog, fmtTime, type ConfirmRequest } from "./shared";
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -84,7 +86,29 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
-export type Act = (fn: () => unknown, msg?: string) => boolean;
+/** Optimistic state overlay applied immediately while a toggle request is in flight. */
+export type OptimisticPatch = PlatformPatch & Pick<StatePatch, "submissionsOpen" | "galleryOpen" | "votingOpen" | "awards">;
+
+function applyOptimistic(base: EventState, patch: OptimisticPatch): EventState {
+  return {
+    ...base,
+    ...(patch.registrationOpen !== undefined ? { registrationOpen: patch.registrationOpen } : {}),
+    ...(patch.checkInOpen !== undefined ? { checkInOpen: patch.checkInOpen } : {}),
+    ...(patch.categories !== undefined ? { categories: patch.categories } : {}),
+    ...(patch.maintenance ? { maintenance: { ...base.maintenance, ...patch.maintenance } } : {}),
+    ...(patch.submissionsOpen !== undefined ? { submissionsOpen: patch.submissionsOpen } : {}),
+    ...(patch.galleryOpen !== undefined ? { galleryOpen: patch.galleryOpen } : {}),
+    ...(patch.votingOpen !== undefined ? { votingOpen: patch.votingOpen } : {}),
+    ...(patch.awards ? { awards: { ...base.awards, ...patch.awards } } : {}),
+  };
+}
+
+function isEventState(v: unknown): v is EventState {
+  return !!v && typeof v === "object" && "version" in v && "maintenance" in v && "challenge" in v;
+}
+
+/** Runs an administrator action; resolves to true when it succeeded. */
+export type Act = (fn: () => unknown, msg?: string, optimistic?: OptimisticPatch) => Promise<boolean>;
 export type AskConfirm = (req: ConfirmRequest) => void;
 
 type Tab =
@@ -97,6 +121,8 @@ type Tab =
   | "votes"
   | "settings"
   | "data"
+  | "security"
+  | "feedback"
   | "activity";
 
 /** The organizer panel's view of the data, built from the admin snapshot. */
@@ -121,6 +147,7 @@ function toOverview(s: AdminSnapshot): Overview {
       submittedAt: x.submittedAt,
       votes: x.votes,
       hidden: !!x.hidden,
+      compliance: x.compliance,
     })),
   };
 }
@@ -131,90 +158,136 @@ function toOverview(s: AdminSnapshot): Overview {
  */
 export function Admin() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [tick, setTick] = useState(0);
+  const [snap, setSnap] = useState<AdminSnapshot | null>(null);
+  const [pending, setPending] = useState<{ id: number; patch: OptimisticPatch }[]>([]);
+  const nextPendingId = useRef(1);
+  const snapVersion = useRef(0);
   const [tab, setTab] = useState<Tab>("overview");
   const [toast, setToast] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const live = useLiveState();
 
   useEffect(() => {
-    // Read once on mount: the flag lives in browser storage.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSignedIn(isAdminSignedIn());
+    // The session is an httpOnly cookie: ask the server.
+    isAdminSignedIn().then(setSignedIn);
   }, []);
 
-  // Refresh on every data change (any tab of this browser) and every few
-  // seconds for the "online" presence.
+  // One snapshot read at a time; a request made meanwhile runs right after.
+  const loading = useRef<{ busy: boolean; again: boolean }>({ busy: false, again: false });
+  const reload = useCallback(async () => {
+    const l = loading.current;
+    if (l.busy) {
+      l.again = true;
+      return;
+    }
+    l.busy = true;
+    try {
+      do {
+        l.again = false;
+        try {
+          const next = await getAdminSnapshot();
+          snapVersion.current = Math.max(snapVersion.current, next.state.version);
+          setSnap(next);
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            setSignedIn(false);
+            setSnap(null);
+            return;
+          }
+        }
+      } while (l.again);
+    } finally {
+      l.busy = false;
+    }
+  }, []);
+
+  // Initial load + background poll (presence, registrations, activity log).
   useEffect(() => {
     if (!signedIn) return;
-    const bumpTick = () => setTick((t) => t + 1);
-    const off = subscribeData(bumpTick);
-    const id = setInterval(bumpTick, 3000);
-    return () => {
-      off();
-      clearInterval(id);
-    };
-  }, [signedIn]);
+    void reload();
+    const id = setInterval(() => !document.hidden && void reload(), 8000);
+    return () => clearInterval(id);
+  }, [signedIn, reload]);
 
-  const snap = useMemo(() => {
-    void tick;
-    if (!signedIn) return null;
-    try {
-      return getAdminSnapshot();
-    } catch {
-      return null;
-    }
-  }, [signedIn, tick]);
+  // Reload immediately only when an external change bumped live.version past our snapshot.
+  const liveVersion = live?.version;
+  useEffect(() => {
+    if (!signedIn || liveVersion === undefined || liveVersion <= snapVersion.current) return;
+    void reload();
+  }, [signedIn, reload, liveVersion]);
 
-  const act = useCallback<Act>((fn, msg) => {
-    try {
-      fn();
-      if (msg) setToast(msg);
-      setTick((t) => t + 1);
-      return true;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setSignedIn(false);
-      setToast(err instanceof Error ? err.message : "Action failed.");
-      return false;
-    }
-  }, []);
+  const act = useCallback<Act>(
+    async (fn, msg, optimistic) => {
+      const opId = optimistic ? nextPendingId.current++ : 0;
+      if (optimistic) setPending((list) => [...list, { id: opId, patch: optimistic }]);
+      try {
+        const result = await fn();
+        if (isEventState(result)) {
+          snapVersion.current = Math.max(snapVersion.current, result.version);
+          setSnap((prev) => (prev && result.version >= prev.state.version ? { ...prev, state: result } : prev));
+        } else {
+          void reload();
+        }
+        if (msg) setToast(msg);
+        return true;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) setSignedIn(false);
+        setToast(err instanceof Error ? err.message : "Action failed.");
+        return false;
+      } finally {
+        if (opId) setPending((list) => list.filter((x) => x.id !== opId));
+      }
+    },
+    [reload],
+  );
 
   const run = useCallback(
     (patch: StatePatch, msg?: string) => {
-      act(() => patchState(patch), msg);
+      const opt: OptimisticPatch | undefined =
+        patch.submissionsOpen !== undefined || patch.galleryOpen !== undefined || patch.votingOpen !== undefined || patch.awards
+          ? {
+              ...(patch.submissionsOpen !== undefined ? { submissionsOpen: patch.submissionsOpen } : {}),
+              ...(patch.galleryOpen !== undefined ? { galleryOpen: patch.galleryOpen } : {}),
+              ...(patch.votingOpen !== undefined ? { votingOpen: patch.votingOpen } : {}),
+              ...(patch.awards ? { awards: patch.awards } : {}),
+            }
+          : undefined;
+      void act(() => patchState(patch), msg, opt);
     },
     [act],
   );
 
-  if (signedIn === null) return null;
-  if (!signedIn || !snap) {
-    return (
-      <Login
-        onDone={() => {
-          setSignedIn(true);
-          setTick((t) => t + 1);
-        }}
-      />
-    );
-  }
+  const state = useMemo(() => {
+    if (!snap) return null;
+    const base = live && live.version >= snap.state.version ? live : snap.state;
+    return pending.reduce((acc, item) => applyOptimistic(acc, item.patch), base);
+  }, [snap, live, pending]);
 
-  const state = snap.state;
-  const blocked = snap.registrations.filter((r) => r.blocked).length;
-  const hidden = snap.submissions.filter((s) => s.hidden).length;
+  const viewSnap = useMemo(() => (snap && state ? { ...snap, state } : null), [snap, state]);
+
+  if (signedIn === null) return null;
+  if (!signedIn) return <Login onDone={() => setSignedIn(true)} />;
+  if (!viewSnap || !state) return null;
+
+  const blocked = viewSnap.registrations.filter((r) => r.blocked).length;
+  const hidden = viewSnap.submissions.filter((s) => s.hidden).length;
   const tabs: { id: Tab; label: string; icon: IconName; count?: number }[] = [
     { id: "overview", label: "Overview", icon: "grid" },
     { id: "event", label: "Event control", icon: "bolt" },
     { id: "guide", label: "Speaker guide", icon: "pencil" },
-    { id: "registrations", label: "Registrations", icon: "list", count: snap.registrations.length },
-    { id: "participants", label: "Participants", icon: "users", count: snap.participants.length },
-    { id: "artworks", label: "Artworks", icon: "gallery", count: snap.submissions.length },
-    { id: "votes", label: "Votes", icon: "heart", count: snap.votes.length },
+    { id: "registrations", label: "Registrations", icon: "list", count: viewSnap.registrations.length },
+    { id: "participants", label: "Participants", icon: "users", count: viewSnap.participants.length },
+    { id: "artworks", label: "Artworks", icon: "gallery", count: viewSnap.submissions.length },
+    { id: "votes", label: "Votes", icon: "heart", count: viewSnap.votes.length },
     { id: "settings", label: "Settings", icon: "gear" },
     { id: "data", label: "Data", icon: "database" },
+    { id: "security", label: "Security", icon: "ban", count: viewSnap.security.bans.length || undefined },
+    { id: "feedback", label: "Feedback", icon: "star", count: viewSnap.feedbackCount },
     { id: "activity", label: "Activity log", icon: "clock" },
   ];
 
   return (
-    <div className={`grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
+    <div className={`admin-ui grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
       <header className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2">
         <N7gdLogo className="w-[64px]" />
         <Wordmark size="sm" />
@@ -229,14 +302,18 @@ export function Admin() {
           <Link href="/gallery" target="_blank" className="btn btn-sm btn-ghost">
             <PixelIcon name="gallery" size={14} /> Gallery
           </Link>
+          <Link href="/docs" target="_blank" className="btn btn-sm btn-ghost" title="Open Swagger API & navigation docs">
+            <PixelIcon name="list" size={14} /> API docs
+          </Link>
           <button
             type="button"
             className="btn btn-sm btn-ghost !px-2"
             title="Sign out"
             aria-label="Sign out"
             onClick={() => {
-              adminSignOut();
+              void adminSignOut();
               setSignedIn(false);
+              setSnap(null);
             }}
           >
             <PixelIcon name="logout" size={14} />
@@ -261,22 +338,24 @@ export function Admin() {
 
       <main className="flex min-h-0 flex-1 flex-col p-4">
         {tab === "overview" && (
-          <OverviewTab snap={snap} blocked={blocked} hidden={hidden} act={act} goTo={setTab} />
+          <OverviewTab snap={viewSnap} blocked={blocked} hidden={hidden} act={act} goTo={setTab} />
         )}
         {tab === "event" && (
           <div className="space-y-6">
             <LiveControl state={state} run={run} />
-            <Artworks overview={toOverview(snap)} state={state} run={run} />
+            <Artworks overview={toOverview(viewSnap)} state={state} run={run} />
           </div>
         )}
         {tab === "guide" && <GuidePanel state={state} run={run} />}
-        {tab === "registrations" && <RegistrationsAdmin snap={snap} act={act} ask={setConfirm} />}
-        {tab === "participants" && <ParticipantsAdmin snap={snap} act={act} ask={setConfirm} />}
-        {tab === "artworks" && <ArtworksAdmin snap={snap} act={act} ask={setConfirm} run={run} />}
-        {tab === "votes" && <VotesAdmin snap={snap} act={act} ask={setConfirm} run={run} />}
-        {tab === "settings" && <SettingsAdmin snap={snap} act={act} ask={setConfirm} />}
-        {tab === "data" && <DataAdmin snap={snap} act={act} ask={setConfirm} />}
-        {tab === "activity" && <ActivityAdmin snap={snap} act={act} ask={setConfirm} />}
+        {tab === "registrations" && <RegistrationsAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "participants" && <ParticipantsAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "artworks" && <ArtworksAdmin snap={viewSnap} act={act} ask={setConfirm} run={run} />}
+        {tab === "votes" && <VotesAdmin snap={viewSnap} act={act} ask={setConfirm} run={run} />}
+        {tab === "settings" && <SettingsAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "data" && <DataAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "security" && <SecurityAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "feedback" && <FeedbackAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "activity" && <ActivityAdmin snap={viewSnap} act={act} ask={setConfirm} />}
       </main>
 
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
@@ -360,19 +439,19 @@ function OverviewTab({
         <Card title="Platform" icon="shield">
           <Switch
             checked={s.registrationOpen}
-            onChange={(v) => act(() => adminUpdatePlatform({ registrationOpen: v }), `Registration ${v ? "opened" : "closed"}`)}
+            onChange={(v) => act(() => adminUpdatePlatform({ registrationOpen: v }), `Registration ${v ? "opened" : "closed"}`, { registrationOpen: v })}
             label="Registration desk"
             description="/register accepts new people"
           />
           <Switch
             checked={s.checkInOpen}
-            onChange={(v) => act(() => adminUpdatePlatform({ checkInOpen: v }), `Check-in ${v ? "opened" : "closed"}`)}
+            onChange={(v) => act(() => adminUpdatePlatform({ checkInOpen: v }), `Check-in ${v ? "opened" : "closed"}`, { checkInOpen: v })}
             label="Check-in"
             description="Registered numbers can enter on /access"
           />
           <Switch
             checked={s.maintenance.on}
-            onChange={(v) => act(() => adminUpdatePlatform({ maintenance: { on: v } }), `Maintenance ${v ? "ON" : "OFF"}`)}
+            onChange={(v) => act(() => adminUpdatePlatform({ maintenance: { on: v } }), `Maintenance ${v ? "ON" : "OFF"}`, { maintenance: { on: v } })}
             label="Maintenance mode"
             description="Pauses the studio and the gallery for participants"
           />

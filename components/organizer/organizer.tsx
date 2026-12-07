@@ -9,7 +9,6 @@ import {
   organizerSignIn,
   organizerSignOut,
   patchState,
-  resetMockData,
   type Overview,
   type StatePatch,
 } from "@/lib/api";
@@ -21,7 +20,7 @@ import { Artwork } from "../artwork";
 import { N7gdLogo } from "../n7gd-logo";
 import { PixelIcon } from "../pixel-icon";
 import { SceneShell, Wordmark } from "../scene-shell";
-import { ChallengeTimer, Modal, Switch, Toast } from "../ui";
+import { ChallengeTimer, Switch, Toast } from "../ui";
 import { GuidePanel } from "./guide-panel";
 
 function Login({ onDone }: { onDone: () => void }) {
@@ -139,7 +138,11 @@ export function LiveControl({ state, run }: { state: EventState; run: (p: StateP
             type="button"
             className="btn btn-primary"
             disabled={state.challenge.status === "running"}
-            onClick={() => run({ challenge: { action: "start", durationMin: duration } }, "Challenge started")}
+            onClick={() => {
+              const safeDuration = Math.min(120, Math.max(5, Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 40));
+              setDuration(safeDuration);
+              run({ challenge: { action: "start", durationMin: safeDuration } }, "Challenge started");
+            }}
           >
             <PixelIcon name="play" size={14} /> Start
           </button>
@@ -311,6 +314,11 @@ export function Artworks({ overview, state, run }: { overview: Overview; state: 
                   <strong>{s.pseudonym}</strong> · {categoryName(s.category)}
                   {s.constraintId ? ` · ${constraintInfo(s.constraintId)?.name}` : ""}
                 </p>
+                {s.compliance && (
+                  <p className="flex items-start gap-1 text-xs font-semibold text-danger" title="Checked by the server at submission">
+                    <PixelIcon name="target" size={12} /> {s.compliance}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   {(["bestPixelArt", "mostCreative"] as const).map((k) => {
                     const on = state.awards[k] === s.id;
@@ -357,13 +365,11 @@ export function Organizer() {
   const [tab, setTab] = useState<Tab>("live");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
   const state = useLiveState();
 
   useEffect(() => {
-    // Read once on mount: the flag lives in browser storage.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSignedIn(isOrganizerSignedIn());
+    // The session is an httpOnly cookie: ask the server.
+    isOrganizerSignedIn().then(setSignedIn);
   }, []);
 
   const refresh = useCallback(() => {
@@ -380,12 +386,13 @@ export function Organizer() {
   }, [signedIn, refresh, state?.version]);
 
   const run = useCallback((patch: StatePatch, msg?: string) => {
-    try {
-      patchState(patch);
-      if (msg) setToast(msg);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setSignedIn(false);
-    }
+    patchState(patch).then(
+      () => msg && setToast(msg),
+      (err) => {
+        if (err instanceof ApiError && err.status === 401) setSignedIn(false);
+        else setToast(err instanceof Error ? err.message : "Could not update.");
+      },
+    );
   }, []);
 
   if (signedIn === null) return null;
@@ -422,7 +429,7 @@ export function Organizer() {
             title="Sign out"
             aria-label="Sign out"
             onClick={() => {
-              organizerSignOut();
+              void organizerSignOut();
               setSignedIn(false);
             }}
           >
@@ -447,14 +454,7 @@ export function Organizer() {
 
       <main className="flex min-h-0 flex-1 flex-col p-4">
         {!state ? null : tab === "live" ? (
-          <>
-            <LiveControl state={state} run={run} />
-            <div className="mt-6 text-right">
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => setConfirmReset(true)}>
-                <PixelIcon name="trash" size={14} /> Reset prototype data
-              </button>
-            </div>
-          </>
+          <LiveControl state={state} run={run} />
         ) : tab === "guide" ? (
           <GuidePanel state={state} run={run} />
         ) : overview ? (
@@ -462,28 +462,6 @@ export function Organizer() {
         ) : null}
       </main>
 
-      <Modal open={confirmReset} onClose={() => setConfirmReset(false)} title="Reset prototype data?" icon="trash">
-        <p className="mb-4">
-          Deletes every registration, drawing, submission and vote stored in this browser. Use it between rehearsals.
-        </p>
-        <div className="flex justify-end gap-3">
-          <button type="button" className="btn" onClick={() => setConfirmReset(false)}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger"
-            onClick={() => {
-              resetMockData();
-              setConfirmReset(false);
-              refresh();
-              setToast("Prototype data reset");
-            }}
-          >
-            Reset
-          </button>
-        </div>
-      </Modal>
       <Toast message={toast} onDone={() => setToast(null)} />
     </div>
   );
