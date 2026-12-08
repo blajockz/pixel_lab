@@ -156,6 +156,11 @@ export function Editor({
   // Kit tools only exist in their own category.
   const kitTool = kit?.tools.find((t) => t.id === prefs.tool) ?? null;
   const tool: ToolId = TOOLS.some((t) => t.id === prefs.tool) || kitTool ? prefs.tool : "pencil";
+  // Last regular (non-kit) tool: clicking an active kit tool again goes back to it.
+  const lastBaseTool = useRef<ToolId>("pencil");
+  useEffect(() => {
+    if (!kitTool) lastBaseTool.current = tool;
+  }, [tool, kitTool]);
   const symmetry: Symmetry =
     forceSymmetry && (prefs.symmetry === "none" || prefs.symmetry === "horizontal") ? "vertical" : prefs.symmetry;
 
@@ -493,6 +498,7 @@ export function Editor({
             a={{
               tool,
               selectTool,
+              leaveKitTool: () => selectTool(lastBaseTool.current),
               guide: kitGuide,
               onGuide: (id) => set({ kitGuide: { ...prefs.kitGuide, [kit.id]: id } }),
               palettePreset: preset.id,

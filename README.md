@@ -19,7 +19,7 @@ npm run build && npm start
 | `/register` | welcome desk | Registration form (full name, phone, field, academic year, intern/extern + school). Resets after each registration. Not linked from the participant flow. |
 | `/studio` | participants | Pseudonym → category & canvas size → drawing workshop (editor, palette, constraints, speaker guide, autosave, submission) |
 | `/gallery` | participants / projector | Numbered gallery, before/after, public vote (no self-vote), awards, projector mode |
-| `/organizer` | team | PIN login → live controls (timer, surprise constraint, submissions / gallery / vote switches), speaker guide broadcast, artworks & jury awards |
+| `/organizer` | speakers | PIN login → speaker guide broadcast, artworks & jury awards. Live controls (timer, surprise constraint, submissions / gallery / vote switches) and attendance are the administrator's (`/admin → Event control`); the server refuses them from a speaker session. |
 | `/admin` | administrator | PIN login → full control: overview, every host control, registrations (add / edit / block / delete, CSV), participants (edit, sign out, clear drawing, delete), artwork moderation (edit, hide, delete, PNGs), votes (tally, remove, reset), settings (registration & check-in switches, maintenance mode, announcements, categories offered, host PIN), data (JSON backup / restore, resets), security, visitor feedback and activity log |
 | `/feedback` | everyone | Feedback form: star rating and comment (required), full name and up to 3 photos (optional). No account needed. |
 | `/qr` | projector / poster | Big QR code that opens `/feedback` (print it or download it as PNG). Set `NEXT_PUBLIC_SITE_URL` if you open it through another address than participants use. |

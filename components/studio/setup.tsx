@@ -144,7 +144,7 @@ export function CategoryStep({
             {offered.map((c, i) => (
               <label
                 key={c.id}
-                className="choice !flex-col !items-start !justify-start !gap-1 !p-3 text-left"
+                className="choice !justify-start !p-3 text-left"
               >
                 <input
                   type="radio"
@@ -160,7 +160,6 @@ export function CategoryStep({
                 <span className="text-lg">
                   {i + 1}. {c.name}
                 </span>
-                <span className="font-sans text-sm font-normal leading-snug opacity-90">{c.examples}</span>
               </label>
             ))}
           </div>

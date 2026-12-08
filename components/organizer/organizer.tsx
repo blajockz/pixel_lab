@@ -12,7 +12,7 @@ import {
   type Overview,
   type StatePatch,
 } from "@/lib/api";
-import { CONSTRAINTS, categoryName, constraintInfo, CATEGORIES } from "@/lib/catalog";
+import { CONSTRAINTS, categoryName, constraintInfo } from "@/lib/catalog";
 import { docToGrid, downloadDataUrl, gridToPngDataUrl, safeFilename } from "@/lib/pixels";
 import { useLiveState } from "@/lib/use-live";
 import type { ConstraintId, EventState } from "@/lib/types";
@@ -358,11 +358,12 @@ export function Artworks({ overview, state, run }: { overview: Overview; state: 
   );
 }
 
-type Tab = "live" | "guide" | "artworks";
+// Speakers run the guide and the jury; live controls and attendance are the administrator's.
+type Tab = "guide" | "artworks";
 
 export function Organizer() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<Tab>("live");
+  const [tab, setTab] = useState<Tab>("guide");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const state = useLiveState();
@@ -399,7 +400,6 @@ export function Organizer() {
   if (!signedIn) return <Login onDone={() => setSignedIn(true)} />;
 
   const tabs: { id: Tab; label: string; icon: Parameters<typeof PixelIcon>[0]["name"] }[] = [
-    { id: "live", label: "Live control", icon: "bolt" },
     { id: "guide", label: "Speaker guide", icon: "pencil" },
     { id: "artworks", label: `Artworks${overview ? ` (${overview.submissions.length})` : ""}`, icon: "gallery" },
   ];
@@ -438,24 +438,8 @@ export function Organizer() {
         </nav>
       </header>
 
-      {overview && (
-        <div className="grid shrink-0 grid-cols-2 gap-3 px-4 pt-4 sm:grid-cols-3 lg:grid-cols-6">
-          <Stat label="Registered" value={overview.registrations} />
-          <Stat label="Checked in" value={overview.participants} />
-          <Stat label="Online now" value={overview.online} />
-          <Stat label="Submitted" value={overview.submissions.length} />
-          <Stat label="Votes cast" value={overview.votesCast} />
-          <Stat
-            label="By category"
-            value={CATEGORIES.map((c) => overview.byCategory[c.id] ?? 0).join(" / ")}
-          />
-        </div>
-      )}
-
       <main className="flex min-h-0 flex-1 flex-col p-4">
-        {!state ? null : tab === "live" ? (
-          <LiveControl state={state} run={run} />
-        ) : tab === "guide" ? (
+        {!state ? null : tab === "guide" ? (
           <GuidePanel state={state} run={run} />
         ) : overview ? (
           <Artworks overview={overview} state={state} run={run} />

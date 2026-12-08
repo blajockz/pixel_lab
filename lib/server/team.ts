@@ -88,6 +88,19 @@ export async function patchState(req: NextRequest, ip: string): Promise<EventSta
   const team = await requireHost(req);
   await enforce(LIMITS.host, team.id, ip);
   const patch: StatePatch = await readJson(req, patchSchema, 300_000);
+  // Speakers (host role) run the speaker guide and the jury awards; the live
+  // event controls (timer, surprise constraint, opening/closing) are the
+  // administrator's, from /admin → Event control.
+  if (
+    team.role === "host" &&
+    (patch.challenge !== undefined ||
+      patch.constraint !== undefined ||
+      patch.submissionsOpen !== undefined ||
+      patch.galleryOpen !== undefined ||
+      patch.votingOpen !== undefined)
+  ) {
+    throw new HttpError(403, "Live controls are run by the administrator.");
+  }
   const who = actorOf(team);
   const [eventId, r] = await Promise.all([currentEventId(), refs()]);
   const ev: Record<string, unknown> = {};

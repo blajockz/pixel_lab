@@ -1,5 +1,6 @@
 "use client";
 
+import { CATEGORIES } from "@/lib/catalog";
 import type { Kit } from "@/lib/editor/kits";
 import type { ToolId } from "@/lib/editor/tools";
 import { PixelIcon, type IconName } from "../pixel-icon";
@@ -38,6 +39,8 @@ function KitButton({
 export type KitActions = {
   tool: ToolId;
   selectTool: (id: ToolId) => void;
+  /** Back to the last regular tool (clicking an active kit tool again). */
+  leaveKitTool: () => void;
   guide: string;
   onGuide: (id: string) => void;
   usePalette: () => void;
@@ -59,9 +62,16 @@ export type KitActions = {
 export function KitPanel({ kit, a }: { kit: Kit; a: KitActions }) {
   const usingPalette = a.palettePreset === kit.palettePreset;
   const paletteName = kit.id === "characters" ? "skin & hair" : kit.id === "moroccan" ? "Moroccan" : "Pixel Lab";
+  // What to draw in this category (shown here only, not on the setup screen).
+  const ideas = CATEGORIES.find((c) => c.id === kit.id)?.examples;
   return (
     <Panel title={kit.title} icon={kit.icon} accent={kit.accent}>
       {/* The tip shows on taller screens; it is always available as the panel's tooltip. */}
+      {ideas && (
+        <p className="mb-1 text-[0.7rem] leading-snug" title={ideas}>
+          <span className="font-semibold">Ideas:</span> <span className="text-lilac">{ideas}</span>
+        </p>
+      )}
       <p className="mb-2 text-[0.7rem] leading-snug text-lilac [@media(max-height:950px)]:hidden">{kit.tip}</p>
 
       <div className="flex gap-1" title={kit.tip}>
@@ -72,8 +82,12 @@ export function KitPanel({ kit, a }: { kit: Kit; a: KitActions }) {
             label={t.label}
             accent={kit.accent}
             active={a.tool === t.id}
-            onClick={() => a.selectTool(t.id)}
-            title={`${t.label}${t.key ? ` (${t.key})` : ""} — ${t.hint}`}
+            onClick={() => (a.tool === t.id ? a.leaveKitTool() : a.selectTool(t.id))}
+            title={
+              a.tool === t.id
+                ? `${t.label} is selected: click again to go back to your previous tool`
+                : `${t.label}${t.key ? ` (${t.key})` : ""} — ${t.hint}`
+            }
           />
         ))}
         {kit.id === "objects" && (

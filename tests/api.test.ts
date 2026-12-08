@@ -171,7 +171,10 @@ test("Pixel Lab API", { skip: skipReason(), concurrency: false }, async (t) => {
 
   await t.test("live state, constraint, submission with server-side rule check", async () => {
     assert.equal((await a.post("/api/submission", { title: "Too early", doc: doc(["#ff0000"]) })).status, 409);
-    const s = await host.req("PATCH", "/api/host/state", { submissionsOpen: true, constraint: "max-3" });
+    // Live controls belong to the administrator; the speaker is refused.
+    assert.equal((await host.req("PATCH", "/api/host/state", { submissionsOpen: true })).status, 403);
+    assert.equal((await host.req("PATCH", "/api/host/state", { challenge: { action: "start" } })).status, 403);
+    const s = await admin.req("PATCH", "/api/host/state", { submissionsOpen: true, constraint: "max-3" });
     assert.equal(s.status, 200);
     const live = (await a.get<LiveResponse>("/api/live")).body;
     assert.ok(!live.unchanged);
@@ -215,7 +218,7 @@ test("Pixel Lab API", { skip: skipReason(), concurrency: false }, async (t) => {
 
   await t.test("gallery: pseudonyms only, no self-vote, hidden artworks", async () => {
     assert.equal((await a.get("/api/gallery")).status, 409);
-    await host.req("PATCH", "/api/host/state", { galleryOpen: true, votingOpen: true });
+    await admin.req("PATCH", "/api/host/state", { galleryOpen: true, votingOpen: true });
     const g = await a.get<GalleryResponse>("/api/gallery");
     assert.equal(g.status, 200);
     assert.equal(g.body.entries.length, 2);
