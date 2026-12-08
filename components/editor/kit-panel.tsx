@@ -55,6 +55,7 @@ export type KitActions = {
   // Moroccan
   riadMode: boolean;
   toggleRiad: () => void;
+  patternsOn: boolean;
   patternFill: () => void;
 };
 
@@ -112,10 +113,20 @@ export function KitPanel({ kit, a }: { kit: Kit; a: KitActions }) {
         {kit.id === "moroccan" && (
           <>
             <KitButton icon="tiles" label="Riad" accent={kit.accent} active={a.riadMode} onClick={a.toggleRiad} title="Riad mode: left ↔ right symmetry and the 8×8 tile grid" />
-            <KitButton icon="fill" label="Patterns" accent={kit.accent} active={a.tool === "fill"} onClick={a.patternFill} title="Fill areas with zellige patterns (choose in the options bar)" />
+            <KitButton icon="fill" label="Patterns" accent={kit.accent} active={a.patternsOn}
+              onClick={a.patternFill}
+              title={a.patternsOn ? "Patterns are on: click again for a plain fill and your previous tool" : "Fill areas with zellige patterns (choose in the options bar)"}
+            />
           </>
         )}
-        <KitButton icon="fill" label="Palette" accent={kit.accent} active={usingPalette} onClick={a.usePalette} title={`Use the ${paletteName} palette`} />
+        <KitButton
+          icon="fill"
+          label="Palette"
+          accent={kit.accent}
+          active={usingPalette}
+          onClick={a.usePalette}
+          title={usingPalette ? `Using the ${paletteName} palette: click again to go back to your previous one` : `Use the ${paletteName} palette`}
+        />
       </div>
 
       <label className="mt-2 flex items-center gap-2 text-xs font-semibold">

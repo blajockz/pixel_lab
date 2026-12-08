@@ -158,6 +158,9 @@ export function Editor({
   const tool: ToolId = TOOLS.some((t) => t.id === prefs.tool) || kitTool ? prefs.tool : "pencil";
   // Last regular (non-kit) tool: clicking an active kit tool again goes back to it.
   const lastBaseTool = useRef<ToolId>("pencil");
+  // What the kit's Palette and Patterns buttons go back to when clicked again.
+  const presetBeforeKit = useRef<string | null>(null);
+  const toolBeforePatterns = useRef<ToolId>("pencil");
   useEffect(() => {
     if (!kitTool) lastBaseTool.current = tool;
   }, [tool, kitTool]);
@@ -502,7 +505,23 @@ export function Editor({
               guide: kitGuide,
               onGuide: (id) => set({ kitGuide: { ...prefs.kitGuide, [kit.id]: id } }),
               palettePreset: preset.id,
-              usePalette: () => (restrictedPalette ? onMessage("The surprise constraint sets your palette for now.") : set({ preset: kit.palettePreset })),
+              usePalette: () => {
+                if (restrictedPalette) return onMessage("The surprise constraint sets your palette for now.");
+                if (preset.id !== kit.palettePreset) {
+                  presetBeforeKit.current = preset.id;
+                  return set({ preset: kit.palettePreset });
+                }
+                // Already on: go back to the palette used before (or the default one).
+                const back =
+                  presetBeforeKit.current && presetBeforeKit.current !== kit.palettePreset
+                    ? presetBeforeKit.current
+                    : kit.palettePreset !== PALETTE_PRESETS[0].id
+                      ? PALETTE_PRESETS[0].id
+                      : null;
+                if (!back) return onMessage(`${preset.name} is the default palette: pick another one from the palette menu under Colours.`);
+                presetBeforeKit.current = null;
+                set({ preset: back });
+              },
               centerItem: kitActions.centerItem,
               itemOutline: kitActions.itemOutline,
               frontFacing: symmetry === "vertical" || symmetry === "both",
@@ -521,7 +540,14 @@ export function Editor({
                 }
                 set(on ? { symmetry: "none", showTiles: false } : { symmetry: "vertical", showTiles: true });
               },
+              patternsOn: tool === "fill" && options.fillPattern !== "solid",
               patternFill: () => {
+                if (tool === "fill" && options.fillPattern !== "solid") {
+                  // Already on: plain fill again, and back to the tool used before.
+                  setOptions({ fillPattern: "solid" });
+                  return selectTool(toolBeforePatterns.current);
+                }
+                toolBeforePatterns.current = tool === "fill" ? lastBaseTool.current : tool;
                 selectTool("fill");
                 if (options.fillPattern === "solid") setOptions({ fillPattern: "zellige" });
               },
