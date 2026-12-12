@@ -9,6 +9,7 @@ export function N7gdLogo({ className, preload }: { className?: string; preload?:
       alt="N7GD"
       preload={preload}
       loading="eager"
+      unoptimized
       sizes="240px"
       className={`logo-glow h-auto select-none ${className ?? ""}`}
       draggable={false}

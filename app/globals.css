@@ -382,6 +382,122 @@ body {
   transform: translate(-50%, -50%);
 }
 
+/* Portrait phones: feather top & bottom edges of the 16:9 art into the blurred sky/lake. */
+@media (max-aspect-ratio: 16 / 9) {
+  .stage-art {
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 7%, #000 93%, transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  }
+}
+
+/* Living pixel-art accents on the splash screen (all GPU-composited, auto-paused on reduced-motion). */
+@keyframes splash-twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+.splash-star {
+  animation: splash-twinkle 3s steps(3) infinite;
+  box-shadow: 0 0 6px rgba(233, 220, 255, 0.85);
+}
+
+@keyframes splash-petal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(130px, 110px, 0) rotate(140deg);
+  }
+}
+.splash-petal {
+  animation: splash-petal 7.5s linear infinite;
+}
+
+@keyframes splash-firefly {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(6px, -10px, 0);
+  }
+}
+.splash-firefly {
+  animation: splash-firefly 4s ease-in-out infinite;
+}
+
+@keyframes splash-glow {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.splash-glow {
+  animation: splash-glow 4.5s ease-in-out infinite;
+}
+
+/* Crisp pixel-segment highlight on the loading bar. */
+.splash-bar-fill {
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 12px, rgba(11, 8, 32, 0.14) 12px 14px),
+    linear-gradient(#d8b8ff 0 22%, #9445ff 22% 78%, #7329d9 78%);
+}
+
+/* Arcade-grade GET STARTED button bevel + periodic subtle pixel sheen. */
+.splash-cta-btn {
+  box-shadow:
+    inset 0 3px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -3px 0 rgba(11, 8, 32, 0.28),
+    4px 4px 0 var(--color-ink),
+    0 0 24px rgba(139, 92, 255, 0.55);
+}
+@media (hover: hover) and (pointer: fine) {
+  .splash-cta-btn:hover:not(:disabled) {
+    box-shadow:
+      inset 0 3px 0 rgba(255, 255, 255, 0.42),
+      inset 0 -3px 0 rgba(11, 8, 32, 0.28),
+      6px 6px 0 var(--color-ink),
+      0 0 30px rgba(62, 232, 255, 0.5);
+  }
+}
+.splash-cta-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.28) 50%, transparent 70%);
+  transform: translateX(-130%);
+  animation: splash-sheen 4.2s ease-in-out infinite;
+}
+@keyframes splash-sheen {
+  0%,
+  72% {
+    transform: translateX(-130%);
+  }
+  100% {
+    transform: translateX(130%);
+  }
+}
+
 /* Short landscape phones (e.g. 667×375, 844×390): keep logo, CTA and caption clear. */
 @media (max-height: 460px) {
   .splash-brand {
