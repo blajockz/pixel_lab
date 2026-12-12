@@ -23,32 +23,72 @@ function toBase64(blob: Blob): Promise<string> {
 const toBlob = (canvas: HTMLCanvasElement, quality: number) =>
   new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
 
+type DecodedImage = {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+};
+
+/**
+ * Decodes an uploaded image across all mobile OSs:
+ * 1) createImageBitmap with EXIF orientation (modern Chrome/Safari/Firefox)
+ * 2) plain createImageBitmap (older iOS/WebViews that reject the options bag)
+ * 3) HTMLImageElement via object URL (fallback for WebViews/Safari HEIC quirks)
+ */
+async function decodeImage(file: File): Promise<DecodedImage> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, cleanup: () => bitmap.close() };
+    } catch {
+      try {
+        const bitmap = await createImageBitmap(file);
+        return { source: bitmap, width: bitmap.width, height: bitmap.height, cleanup: () => bitmap.close() };
+      } catch {
+        // Fall through to <img> decoding.
+      }
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("decode failed"));
+      el.src = url;
+    });
+    const width = img.naturalWidth || img.width;
+    const height = img.naturalHeight || img.height;
+    if (!width || !height) throw new Error("empty image");
+    return { source: img, width, height, cleanup: () => URL.revokeObjectURL(url) };
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error("This photo format can't be read here. Try a JPEG or PNG.");
+  }
+}
+
 /**
  * Shrinks a photo in the browser (phones take 5–15 MB pictures): at most
  * 1600 px, JPEG, under the upload limit. Drawing it on a canvas also drops
  * the EXIF data (location…); the server re-encodes it once more anyway.
  */
 async function shrink(file: File): Promise<Blob> {
-  if (!file.type.startsWith("image/")) throw new Error("Only photos can be added.");
+  if (file.type && !file.type.startsWith("image/")) throw new Error("Only photos can be added.");
   if (file.size > FEEDBACK.pickMaxBytes) throw new Error("This photo is too large.");
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  } catch {
-    throw new Error("This photo format can't be read here. Try a JPEG or PNG.");
-  }
+  const decoded = await decodeImage(file);
   let side: number = FEEDBACK.imageMaxSide;
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
-      const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+      const scale = Math.min(1, side / Math.max(decoded.width, decoded.height));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.width = Math.max(1, Math.round(decoded.width * scale));
+      canvas.height = Math.max(1, Math.round(decoded.height * scale));
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("This photo could not be prepared.");
       ctx.fillStyle = "#fff"; // transparent PNGs: white background in JPEG
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      ctx.drawImage(decoded.source, 0, 0, canvas.width, canvas.height);
       for (const q of [0.85, 0.75, 0.6]) {
         const blob = await toBlob(canvas, q);
         if (blob && blob.size <= FEEDBACK.uploadMaxBytes) return blob;
@@ -56,7 +96,7 @@ async function shrink(file: File): Promise<Blob> {
       side = Math.round(side * 0.75);
     }
   } finally {
-    bitmap.close();
+    decoded.cleanup();
   }
   throw new Error("This photo is too large.");
 }
@@ -353,7 +393,7 @@ export function FeedbackForm() {
                 <img src={p.url} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
                 <button
                   type="button"
-                  className="absolute -right-2 -top-2 grid h-8 w-8 cursor-pointer place-items-center border-[3px] border-ink bg-[#ffd6dc] text-ink"
+                  className="absolute -right-2 -top-2 grid h-10 w-10 cursor-pointer place-items-center border-[3px] border-ink bg-[#ffd6dc] text-ink sm:h-8 sm:w-8"
                   aria-label={`Remove photo ${i + 1}`}
                   onClick={() => removePhoto(p.id)}
                 >

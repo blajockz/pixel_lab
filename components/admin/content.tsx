@@ -18,7 +18,7 @@ import { Card } from "../organizer/organizer";
 import { PixelIcon } from "../pixel-icon";
 import { Modal, Switch } from "../ui";
 import type { Act, AskConfirm } from "./admin";
-import { downloadCsv, downloadPng, fmtTime, RowButton, SectionTitle } from "./shared";
+import { downloadCsv, downloadPng, downloadPngZip, fmtTime, RowButton, SectionTitle } from "./shared";
 
 const pngName = (s: AdminSubmission) => `${String(s.number).padStart(2, "0")}-${s.pseudonym}-${s.title}`;
 
@@ -157,8 +157,10 @@ export function ArtworksAdmin({
   );
 
   const downloadAll = () => {
-    // Staggered so the browser accepts several downloads.
-    snap.submissions.forEach((x, i) => setTimeout(() => downloadPng(x.doc, pngName(x)), i * 250));
+    downloadPngZip(
+      snap.submissions.map((x) => ({ doc: x.doc, name: pngName(x) })),
+      "pixel-lab-artworks.zip",
+    );
   };
 
   return (
@@ -168,7 +170,7 @@ export function ArtworksAdmin({
           <PixelIcon name="gallery" size={14} /> Open gallery
         </Link>
         <button type="button" className="btn btn-sm btn-ghost" onClick={downloadAll} disabled={!snap.submissions.length}>
-          <PixelIcon name="download" size={14} /> All PNGs
+          <PixelIcon name="download" size={14} /> All PNGs (.zip)
         </button>
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => exportResults(snap)} disabled={!snap.submissions.length}>
           <PixelIcon name="download" size={14} /> Results CSV

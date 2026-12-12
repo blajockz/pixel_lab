@@ -27,8 +27,10 @@ function KitButton({
       onClick={onClick}
       aria-pressed={active}
       title={title ?? label}
-      className="flex min-h-[2.75rem] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-2 border-ink px-0.5 text-[0.62rem] font-semibold leading-none text-ink shadow-[2px_2px_0_#0b0820] hover:-translate-y-px"
-      style={{ background: active ? accent : `color-mix(in srgb, ${accent} 25%, #f7f1e3)` }}
+      className={`flex min-h-[2.75rem] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 border-2 border-ink px-0.5 text-[0.62rem] font-semibold leading-none text-ink shadow-[2px_2px_0_#0b0820] hover:-translate-y-px ${
+        active ? "" : "kit-tint-25"
+      }`}
+      style={{ background: active ? accent : undefined, "--kit-accent": accent } as React.CSSProperties}
     >
       <PixelIcon name={icon} size={15} />
       <span className="max-w-full truncate">{label}</span>
@@ -131,7 +133,7 @@ export function KitPanel({ kit, a }: { kit: Kit; a: KitActions }) {
 
       <label className="mt-2 flex items-center gap-2 text-xs font-semibold">
         <span className="text-lilac">{kit.guideLabel}</span>
-        <select className="input !min-h-8 !w-auto flex-1 !py-0 text-xs" value={a.guide} onChange={(e) => a.onGuide(e.target.value)}>
+        <select className="input !min-h-10 !w-auto flex-1 !py-0 text-base lg:!min-h-8 lg:text-xs" value={a.guide} onChange={(e) => a.onGuide(e.target.value)}>
           {kit.guides.map((g) => (
             <option key={g.id} value={g.id}>
               {g.label}

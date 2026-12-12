@@ -677,6 +677,36 @@ export function Editor({
           extras={pageControls}
           hint={kitTool?.hint}
         />
+
+        {/* Compact mobile colour strip so phone users can pick colours right beside the canvas without scrolling below the fold. */}
+        <div className="panel-dark flex items-center gap-2 px-2 py-1.5 lg:hidden" role="group" aria-label="Quick colours">
+          <button
+            type="button"
+            onClick={onSwap}
+            className="relative h-10 w-10 shrink-0"
+            title="Swap primary and secondary colours"
+            aria-label={`Swap primary (${primary}) and secondary (${secondary}) colours`}
+          >
+            <span className="absolute bottom-0 right-0 h-6 w-6 border-2 border-ink" style={{ background: secondary }} />
+            <span className="absolute left-0 top-0 h-7 w-7 border-2 border-ink shadow-[2px_2px_0_#0b0820]" style={{ background: primary }} />
+          </button>
+          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-0.5">
+            {palette.map((c) => {
+              const blocked = !!canUse(c, doc.composite);
+              const isPrimary = c.toLowerCase() === primary.toLowerCase();
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Pick ${c}${isPrimary ? " (current)" : ""}`}
+                  onClick={() => setColor(c, "primary")}
+                  className={`h-9 w-9 shrink-0 border-2 border-ink ${isPrimary ? "outline-2 outline-offset-1 outline-cyan" : ""} ${blocked ? "opacity-35" : ""}`}
+                  style={{ background: c }}
+                />
+              );
+            })}
+          </div>
+        </div>
       </section>
 
       {/* Right: tools (Aseprite-style groups with sub-tool drop-downs) */}

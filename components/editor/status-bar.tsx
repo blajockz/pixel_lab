@@ -26,7 +26,7 @@ function ViewButton({
       aria-pressed={active}
       aria-label={title ?? label}
       title={title ?? label}
-      className={`flex min-h-8 shrink-0 items-center gap-1 border-2 border-ink px-2 text-xs font-semibold ${
+      className={`flex min-h-10 shrink-0 items-center gap-1 border-2 border-ink px-2 text-xs font-semibold lg:min-h-8 ${
         active ? "bg-cyan text-ink" : "bg-night-3 text-cream hover:bg-[#33246f]"
       }`}
     >
@@ -79,12 +79,12 @@ export function BottomBar({
   const b = selection ? maskBounds(selection, size) : null;
   return (
     <div className="panel-dark flex min-h-11 items-center gap-3 overflow-x-auto px-2 py-1 text-xs" role="toolbar" aria-label="View and page">
-      {/* Cursor info */}
+      {/* Cursor info (hidden on touch/phones where hover doesn't exist so zoom & grid stay immediately visible) */}
       <div className="flex shrink-0 items-center gap-3">
-        <span className="w-[8.5ch] font-mono tabular-nums text-cream" aria-label="Cursor position">
+        <span className="hidden w-[8.5ch] font-mono tabular-nums text-cream sm:inline" aria-label="Cursor position">
           {h ? `x${String(h.x).padStart(3, " ")} y${String(h.y).padStart(3, " ")}` : "x  – y  –"}
         </span>
-        <span className="flex w-[9.5ch] items-center gap-1.5 font-mono">
+        <span className="hidden w-[9.5ch] items-center gap-1.5 font-mono sm:flex">
           <span className="checker inline-block h-3.5 w-3.5 shrink-0 border border-ink" style={h?.color ? { background: h.color } : undefined} aria-hidden />
           {h ? (h.color ? h.color.toUpperCase() : "none") : "—"}
         </span>
@@ -101,7 +101,7 @@ export function BottomBar({
       </span>
 
       {/* Page properties */}
-      <div className="ml-auto flex shrink-0 items-center gap-1.5 border-l-2 border-night-3 pl-3">
+      <div className="flex shrink-0 items-center gap-1.5 sm:ml-auto sm:border-l-2 sm:border-night-3 sm:pl-3">
         {extras}
         <ViewButton icon="grid" label="Grid" active={showGrid} onClick={onToggleGrid} title="Pixel grid (#)" />
         <ViewButton icon="tiles" label="8×8" active={showTiles} onClick={onToggleTiles} title="8×8 guide grid" />

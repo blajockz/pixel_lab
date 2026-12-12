@@ -132,7 +132,7 @@ export function Splash() {
 
         {ready && (
           <div
-            className="pop-in absolute flex -translate-x-1/2 -translate-y-1/2 justify-center"
+            className="splash-cta pop-in absolute flex -translate-x-1/2 -translate-y-1/2 justify-center"
             style={{ left: "50%", top: "73.3%" }}
           >
             {/* A real link: works even before the page's scripts have started. */}
@@ -153,7 +153,7 @@ export function Splash() {
         )}
 
         <p
-          className="font-pixel absolute -translate-x-1/2 whitespace-nowrap text-center"
+          className="splash-caption font-pixel absolute -translate-x-1/2 whitespace-nowrap text-center"
           style={{
             left: "50%",
             top: ready ? "81.5%" : "77.4%",
@@ -168,7 +168,10 @@ export function Splash() {
       </div>
 
       {/* N7GD club logo */}
-      <div className="absolute left-1/2 top-4 flex -translate-x-1/2 flex-col items-center gap-1 sm:left-6 sm:top-6 sm:translate-x-0 sm:items-start">
+      <div
+        className="splash-brand absolute left-1/2 flex -translate-x-1/2 flex-col items-center gap-1 sm:left-[max(1.5rem,env(safe-area-inset-left))] sm:translate-x-0 sm:items-start"
+        style={{ top: "max(1rem, env(safe-area-inset-top))" }}
+      >
         <N7gdLogo preload className="w-[132px] sm:w-[clamp(140px,13vw,230px)]" />
         <span className="font-pixel text-[0.7rem] tracking-[0.25em] text-cyan/90 sm:text-xs">PRESENTS</span>
       </div>

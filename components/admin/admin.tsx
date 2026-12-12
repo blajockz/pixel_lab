@@ -288,7 +288,10 @@ export function Admin() {
 
   return (
     <div className={`admin-ui grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
-      <header className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2">
+      <header
+        className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2"
+        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+      >
         <N7gdLogo className="w-[64px]" />
         <Wordmark size="sm" />
         <span className="badge !bg-magenta">
@@ -321,12 +324,15 @@ export function Admin() {
         </div>
       </header>
 
-      <nav className="flex shrink-0 flex-wrap gap-2 border-b-[3px] border-ink bg-night-3/60 px-4 py-2" aria-label="Admin sections">
+      <nav
+        className="flex shrink-0 flex-nowrap gap-2 overflow-x-auto border-b-[3px] border-ink bg-night-3/60 px-4 py-2 lg:flex-wrap lg:overflow-visible"
+        aria-label="Admin sections"
+      >
         {tabs.map((t) => (
           <button
             key={t.id}
             type="button"
-            className="btn btn-sm btn-ghost"
+            className="btn btn-sm btn-ghost shrink-0 whitespace-nowrap"
             aria-pressed={tab === t.id}
             onClick={() => setTab(t.id)}
           >

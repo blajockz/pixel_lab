@@ -51,7 +51,10 @@ export function SwaggerDocs() {
 
   return (
     <div className="grid-bg flex min-h-dvh flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2.5">
+      <header
+        className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2.5"
+        style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}
+      >
         <Link href="/" className="flex items-center gap-3">
           <N7gdLogo className="w-[64px]" />
           <Wordmark size="sm" />
@@ -118,7 +121,7 @@ export function SwaggerDocs() {
               <code className="text-cyan">POST /api/team/session</code> first — your browser cookie is sent automatically.
             </p>
           </div>
-          <div className="overflow-x-auto border-[3px] border-ink bg-white text-[#1f2937] shadow-[6px_6px_0_#0b0820]">
+          <div className="swagger-mobile-wrap overflow-x-auto border-[3px] border-ink bg-white text-[#1f2937] shadow-[6px_6px_0_#0b0820]">
             <div ref={hostRef} className="min-h-[24rem] p-2 sm:p-4" />
           </div>
         </section>

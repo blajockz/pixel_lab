@@ -105,7 +105,7 @@ export function LayersPanel({ doc }: { doc: DocumentApi }) {
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <Thumb layer={l} size={size} />
                   <input
-                    className="input !min-h-8 !py-0.5 text-sm"
+                    className="input !min-h-10 !py-0.5 text-base lg:!min-h-8 lg:text-sm"
                     value={draftName}
                     autoFocus
                     maxLength={24}
@@ -122,7 +122,7 @@ export function LayersPanel({ doc }: { doc: DocumentApi }) {
               ) : (
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-left lg:min-h-8"
                   aria-pressed={isActive}
                   aria-label={`Select ${l.name}`}
                   onClick={() => doc.patch({ active: i })}
@@ -135,9 +135,23 @@ export function LayersPanel({ doc }: { doc: DocumentApi }) {
                   <span className={`truncate text-sm ${l.visible ? "" : "text-lilac line-through"}`}>{l.name}</span>
                 </button>
               )}
+              {editing !== l.id && (
+                <button
+                  type="button"
+                  className="grid h-10 w-10 shrink-0 place-items-center border-2 border-ink bg-cream text-ink lg:h-8 lg:w-8"
+                  aria-label={`Rename ${l.name}`}
+                  title="Rename layer"
+                  onClick={() => {
+                    setEditing(l.id);
+                    setDraftName(l.name);
+                  }}
+                >
+                  <PixelIcon name="pencil" size={14} />
+                </button>
+              )}
               <button
                 type="button"
-                className="grid h-8 w-8 shrink-0 place-items-center border-2 border-ink bg-cream text-ink"
+                className="grid h-10 w-10 shrink-0 place-items-center border-2 border-ink bg-cream text-ink lg:h-8 lg:w-8"
                 aria-pressed={l.visible}
                 aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`}
                 title={l.visible ? "Hide layer" : "Show layer"}
@@ -147,7 +161,7 @@ export function LayersPanel({ doc }: { doc: DocumentApi }) {
               </button>
               <button
                 type="button"
-                className={`grid h-8 w-8 shrink-0 place-items-center border-2 border-ink ${l.locked ? "bg-sun text-ink" : "bg-cream text-ink"}`}
+                className={`grid h-10 w-10 shrink-0 place-items-center border-2 border-ink lg:h-8 lg:w-8 ${l.locked ? "bg-sun text-ink" : "bg-cream text-ink"}`}
                 aria-pressed={l.locked}
                 aria-label={l.locked ? `Unlock ${l.name}` : `Lock ${l.name}`}
                 title={l.locked ? "Unlock layer" : "Lock layer (prevents changes)"}
@@ -159,7 +173,7 @@ export function LayersPanel({ doc }: { doc: DocumentApi }) {
           );
         })}
       </ul>
-      <div className="mt-2 grid shrink-0 grid-cols-6 gap-1 [&>button]:min-w-0">
+      <div className="mt-2 grid shrink-0 grid-cols-3 gap-1 sm:grid-cols-6 [&>button]:min-w-0">
         <ActionButton icon="plus" label="New" onClick={add} disabled={layers.length >= MAX_LAYERS} title="New layer above (Ctrl+Shift+N)" />
         <ActionButton icon="copy" label="Clone" onClick={duplicate} disabled={layers.length >= MAX_LAYERS} title="Duplicate this layer" />
         <ActionButton icon="up" label="Up" onClick={() => move(1)} disabled={active >= layers.length - 1} title="Move layer up" />

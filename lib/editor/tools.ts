@@ -162,6 +162,7 @@ export type ToolOptions = {
   sprayDensity: number;
   shadeMode: "lighten" | "darken";
   selectMode: "replace" | "add" | "subtract";
+  zoomMode: "in" | "out";
   /** Current stamp of the category kit (sparkle, eyes, zellige…). */
   stamp: string;
   /** Pattern used by the Fill tool (Moroccan kit), "solid" otherwise. */
@@ -181,6 +182,7 @@ export const DEFAULT_OPTIONS: ToolOptions = {
   sprayDensity: 4,
   shadeMode: "darken",
   selectMode: "replace",
+  zoomMode: "in",
   stamp: "",
   fillPattern: "solid",
 };

@@ -264,10 +264,46 @@ export function gridToPngDataUrl(grid: Grid, size: number, scale = 1): string {
   return out.toDataURL("image/png");
 }
 
+/** Converts a base64 data URL into a Blob (more reliable on mobile browsers than huge data: links). */
+export function dataUrlToBlob(dataUrl: string): Blob | null {
+  const comma = dataUrl.indexOf(",");
+  if (comma === -1) return null;
+  const header = dataUrl.slice(0, comma);
+  const body = dataUrl.slice(comma + 1);
+  const mime = /^data:([^;,]+)/i.exec(header)?.[1] ?? "application/octet-stream";
+  if (/;base64$/i.test(header)) {
+    const bin = atob(body);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: mime });
+  }
+  return new Blob([decodeURIComponent(body)], { type: mime });
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export function downloadDataUrl(dataUrl: string, filename: string) {
+  if (dataUrl.startsWith("data:")) {
+    const blob = dataUrlToBlob(dataUrl);
+    if (blob) {
+      downloadBlob(blob, filename);
+      return;
+    }
+  }
   const a = document.createElement("a");
   a.href = dataUrl;
   a.download = filename;
+  a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
   a.remove();

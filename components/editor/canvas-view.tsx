@@ -97,7 +97,19 @@ type Stroke =
   | { kind: "select"; pointerId: number; start: Point; last: Point; mode: SelectMode; oval: boolean; moved: boolean }
   | { kind: "lasso"; pointerId: number; points: Point[]; mode: SelectMode }
   | { kind: "move"; pointerId: number; start: Point; base: Grid; baseMask: Mask | null; delta: Point }
-  | { kind: "pan"; pointerId: number; x: number; y: number; left: number; top: number };
+  | { kind: "pan"; pointerId: number; x: number; y: number; left: number; top: number }
+  | {
+      kind: "tap";
+      pointerId: number;
+      tool: "zoom" | "picker" | "wand" | "fill" | "stamp";
+      at: Point;
+      clientX: number;
+      clientY: number;
+      secondary: boolean;
+      altKey: boolean;
+      shiftKey: boolean;
+      moved: boolean;
+    };
 
 type SelectMode = "replace" | "add" | "subtract";
 
@@ -402,38 +414,20 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
     renderArt(latest.current.doc.composite);
   }
 
-  function onPointerDown(e: React.PointerEvent) {
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    // Two fingers: pinch to zoom and pan instead of drawing.
-    if (pointers.current.size === 2) {
-      cancel();
-      const [p1, p2] = [...pointers.current.values()];
-      pinch.current = {
-        d0: Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1,
-        cell0: surfaceRef.current ? surfaceRef.current.getBoundingClientRect().width / size : cell,
-        mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
-      };
-      return;
-    }
-    if (pointers.current.size > 2) return;
-    if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2 && e.button !== 1) return;
-
+  function runInstantTool(
+    tool: "zoom" | "picker" | "wand" | "fill" | "stamp",
+    at: Point,
+    clientX: number,
+    clientY: number,
+    secondary: boolean,
+    altKey: boolean,
+    shiftKey: boolean,
+  ) {
     const p = latest.current;
-    const tool = effectiveTool(e);
-    const secondary = e.button === 2;
-    const at = cellAt(e);
     const color = secondary ? p.secondary : p.primary;
-    const el = scrollRef.current!;
-    surfaceRef.current!.setPointerCapture(e.pointerId);
-    clearPreview();
-
-    if (tool === "hand") {
-      stroke.current = { kind: "pan", pointerId: e.pointerId, x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
-      setPanning(true);
-      return;
-    }
     if (tool === "zoom") {
-      setZoom(nearestStep(cell, secondary || e.altKey ? -1 : 1), e.clientX, e.clientY);
+      const zoomOut = p.options.zoomMode === "out" ? !(secondary || altKey) : secondary || altKey;
+      setZoom(nearestStep(cell, zoomOut ? -1 : 1), clientX, clientY);
       return;
     }
     if (tool === "picker") {
@@ -442,44 +436,19 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
       if (c) p.onPick(c, secondary ? "secondary" : "primary");
       return;
     }
-
-    // Selection tools work on what you see and never modify pixels.
-    if (SELECT_TOOLS.includes(tool)) {
-      const mode: SelectMode = e.altKey ? "subtract" : e.shiftKey ? "add" : p.options.selectMode;
-      if (tool === "wand") {
-        if (!inBounds(size, at[0], at[1])) return;
-        const m = regionMask(p.doc.composite, size, at[0], at[1], {
-          tolerance: p.options.tolerance,
-          contiguous: p.options.contiguous,
-          diagonal: p.options.diagonal,
-        });
-        p.doc.commit({ selection: combineMasks(p.doc.selection, m, mode) });
-        return;
-      }
-      if (tool === "lasso") {
-        stroke.current = { kind: "lasso", pointerId: e.pointerId, points: [clamp(at)], mode };
-        return;
-      }
-      stroke.current = { kind: "select", pointerId: e.pointerId, start: clamp(at), last: clamp(at), mode, oval: tool === "select-ellipse", moved: false };
+    if (tool === "wand") {
+      const mode: SelectMode = altKey ? "subtract" : shiftKey ? "add" : p.options.selectMode;
+      if (!inBounds(size, at[0], at[1])) return;
+      const m = regionMask(p.doc.composite, size, at[0], at[1], {
+        tolerance: p.options.tolerance,
+        contiguous: p.options.contiguous,
+        diagonal: p.options.diagonal,
+      });
+      p.doc.commit({ selection: combineMasks(p.doc.selection, m, mode) });
       return;
     }
-
     if (!editable()) return;
-
-    if (tool === "move") {
-      stroke.current = {
-        kind: "move",
-        pointerId: e.pointerId,
-        start: at,
-        base: p.doc.activeLayer.grid,
-        baseMask: p.doc.selection,
-        delta: [0, 0],
-      };
-      return;
-    }
-
     if (tool === "fill") {
-      // Pattern fills (Moroccan kit) use both colours: "1" = clicked colour, "2" = the other.
       const tile = p.fillTile ?? null;
       const other = secondary ? p.primary : p.secondary;
       if (!inBounds(size, at[0], at[1]) || !allowed(tile ? [color, other] : [color])) return;
@@ -509,7 +478,6 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
       if (changed) p.doc.setActiveGrid(next);
       return;
     }
-
     if (tool === "stamp") {
       const rows = p.stampRows;
       if (!rows || !inBounds(size, at[0], at[1])) return;
@@ -519,6 +487,91 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
       const next = p.doc.activeLayer.grid.slice();
       for (const { pt, color: c } of cells) next[pt[1] * size + pt[0]] = c;
       p.doc.setActiveGrid(next);
+    }
+  }
+
+  function onPointerDown(e: React.PointerEvent) {
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // Two fingers: pinch to zoom and pan instead of drawing.
+    if (pointers.current.size === 2) {
+      cancel();
+      const [p1, p2] = [...pointers.current.values()];
+      pinch.current = {
+        d0: Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1,
+        cell0: surfaceRef.current ? surfaceRef.current.getBoundingClientRect().width / size : cell,
+        mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+      };
+      return;
+    }
+    if (pointers.current.size > 2) return;
+    if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2 && e.button !== 1) return;
+
+    const p = latest.current;
+    const tool = effectiveTool(e);
+    const secondary = e.button === 2;
+    const at = cellAt(e);
+    const color = secondary ? p.secondary : p.primary;
+    const el = scrollRef.current!;
+    try {
+      surfaceRef.current!.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic/released pointer capture errors on mobile browsers.
+    }
+    clearPreview();
+
+    if (tool === "hand") {
+      stroke.current = { kind: "pan", pointerId: e.pointerId, x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+      setPanning(true);
+      return;
+    }
+
+    // On touch, defer single-tap tools until pointerup so finger 1 of a 2-finger pinch never commits accidentally.
+    if (
+      e.pointerType === "touch" &&
+      (tool === "zoom" || tool === "picker" || tool === "wand" || tool === "fill" || tool === "stamp")
+    ) {
+      stroke.current = {
+        kind: "tap",
+        pointerId: e.pointerId,
+        tool,
+        at,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        secondary,
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        moved: false,
+      };
+      return;
+    }
+
+    if (tool === "zoom" || tool === "picker" || tool === "wand" || tool === "fill" || tool === "stamp") {
+      runInstantTool(tool, at, e.clientX, e.clientY, secondary, e.altKey, e.shiftKey);
+      return;
+    }
+
+    // Selection tools work on what you see and never modify pixels.
+    if (SELECT_TOOLS.includes(tool)) {
+      const mode: SelectMode = e.altKey ? "subtract" : e.shiftKey ? "add" : p.options.selectMode;
+      if (tool === "lasso") {
+        stroke.current = { kind: "lasso", pointerId: e.pointerId, points: [clamp(at)], mode };
+        return;
+      }
+      stroke.current = { kind: "select", pointerId: e.pointerId, start: clamp(at), last: clamp(at), mode, oval: tool === "select-ellipse", moved: false };
+      return;
+    }
+
+    if (!editable()) return;
+
+    if (tool === "move") {
+      stroke.current = {
+        kind: "move",
+        pointerId: e.pointerId,
+        start: at,
+        base: p.doc.activeLayer.grid,
+        baseMask: p.doc.selection,
+        delta: [0, 0],
+      };
       return;
     }
 
@@ -658,6 +711,10 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
     if (s.pointerId !== e.pointerId) return;
 
     switch (s.kind) {
+      case "tap": {
+        if (Math.hypot(e.clientX - s.clientX, e.clientY - s.clientY) > 18) s.moved = true;
+        return;
+      }
       case "pan": {
         const el = scrollRef.current!;
         el.scrollLeft = s.left - (e.clientX - s.x);
@@ -766,6 +823,9 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
     clearPreview();
 
     switch (s.kind) {
+      case "tap":
+        if (!s.moved) runInstantTool(s.tool, s.at, s.clientX, s.clientY, s.secondary, s.altKey, s.shiftKey);
+        return;
       case "pan":
         setPanning(false);
         return;
@@ -853,6 +913,19 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
     cancelRef.current = cancel;
   });
 
+  // Block Safari's native page pinch-zoom gesture when pinching on the canvas surface.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const stopGesture = (e: Event) => e.preventDefault();
+    surface.addEventListener("gesturestart", stopGesture, { passive: false });
+    surface.addEventListener("gesturechange", stopGesture, { passive: false });
+    return () => {
+      surface.removeEventListener("gesturestart", stopGesture);
+      surface.removeEventListener("gesturechange", stopGesture);
+    };
+  }, []);
+
   // Escape cancels the gesture in progress.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -882,10 +955,10 @@ export const CanvasView = forwardRef<CanvasViewHandle, Props>(function CanvasVie
             : "crosshair";
 
   return (
-    <div ref={scrollRef} className="flex h-full w-full overflow-auto overscroll-contain p-3" style={{ touchAction: "none" }}>
+    <div ref={scrollRef} className="flex h-full w-full overflow-auto overscroll-contain p-3" style={{ touchAction: "pan-x pan-y" }}>
       <div
         ref={surfaceRef}
-        className="checker relative m-auto shrink-0 border-[3px] border-ink shadow-[6px_6px_0_#0b0820]"
+        className="checker relative m-auto shrink-0 select-none border-[3px] border-ink shadow-[6px_6px_0_#0b0820] [-webkit-touch-callout:none]"
         style={{ width: px + 6, height: px + 6, cursor, touchAction: "none" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

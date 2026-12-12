@@ -195,7 +195,11 @@ export function FeedbackAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
 
       {photo && (
         <div
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[rgba(11,8,32,0.88)] p-4"
+          className="fixed inset-0 z-50 flex h-dvh flex-col items-center justify-center gap-3 overflow-hidden bg-[rgba(11,8,32,0.88)] p-4"
+          style={{
+            paddingTop: "max(1rem, env(safe-area-inset-top))",
+            paddingBottom: "max(1rem, env(safe-area-inset-bottom))",
+          }}
           role="dialog"
           aria-modal="true"
           aria-label={`Photo ${photo.n} of ${photo.count}`}
@@ -206,14 +210,16 @@ export function FeedbackAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
             if (e.key === "ArrowLeft" && photo.n > 1) setPhoto({ ...photo, n: photo.n - 1 });
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
-          <img
-            src={feedbackPhotoUrl(photo.id, photo.n)}
-            alt={`Feedback photo ${photo.n}`}
-            className="max-h-[85dvh] max-w-full border-4 border-ink object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-          <div className="mt-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated image route */}
+            <img
+              src={feedbackPhotoUrl(photo.id, photo.n)}
+              alt={`Feedback photo ${photo.n}`}
+              className="max-h-full max-w-full border-4 border-ink object-contain"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+          <div className="flex shrink-0 flex-wrap justify-center gap-2" onClick={(e) => e.stopPropagation()}>
             <button type="button" className="btn btn-sm" disabled={photo.n <= 1} onClick={() => setPhoto({ ...photo, n: photo.n - 1 })}>
               Previous
             </button>

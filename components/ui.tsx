@@ -5,7 +5,9 @@ import { formatClock, remainingMs, useNow } from "@/lib/use-live";
 import type { ChallengeState } from "@/lib/types";
 import { PixelIcon, type IconName } from "./pixel-icon";
 
-/** Retro modal built on <dialog> (focus trap, Esc to close). */
+let openModals = 0;
+
+/** Retro modal built on <dialog> (focus trap, Esc to close, scroll lock). */
 export function Modal({
   open,
   onClose,
@@ -27,8 +29,33 @@ export function Modal({
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
+    if (open && !d.open) {
+      if (typeof d.showModal === "function") {
+        try {
+          d.showModal();
+        } catch {
+          d.setAttribute("open", "");
+        }
+      } else {
+        d.setAttribute("open", "");
+      }
+    }
+    if (!open && d.open) {
+      if (typeof d.close === "function") d.close();
+      else d.removeAttribute("open");
+    }
+  }, [open]);
+
+  // Prevent iOS Safari background rubber-band scroll while a modal is open.
+  useEffect(() => {
+    if (!open) return;
+    openModals += 1;
+    const prevOverflow = document.documentElement.style.overflow;
+    if (openModals === 1) document.documentElement.style.overflow = "hidden";
+    return () => {
+      openModals = Math.max(0, openModals - 1);
+      if (openModals === 0) document.documentElement.style.overflow = prevOverflow;
+    };
   }, [open]);
 
   const header = { violet: "bg-violet-deep text-white", magenta: "bg-magenta text-ink", cyan: "bg-cyan text-ink" }[tone];
@@ -38,20 +65,20 @@ export function Modal({
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className={`panel m-auto max-h-[92dvh] w-[calc(100vw-1.5rem)] overflow-hidden p-0 backdrop:bg-[#0b0820]/75 ${
+      className={`panel m-auto max-h-[calc(92dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100vw-1.5rem)] overflow-hidden overscroll-contain p-0 backdrop:bg-[#0b0820]/75 ${
         wide ? "max-w-3xl" : "max-w-lg"
       }`}
     >
       {open && (
-        <div className="pop-in flex max-h-[92dvh] flex-col">
+        <div className="pop-in flex max-h-[calc(92dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col">
           <div className={`panel-header ${header}`}>
             {icon && <PixelIcon name={icon} size={18} />}
             <h2 className="flex-1 text-lg">{title}</h2>
-            <button type="button" onClick={onClose} className="p-1" aria-label="Close">
+            <button type="button" onClick={onClose} className="-my-1 -mr-1 grid h-10 w-10 place-items-center" aria-label="Close">
               <PixelIcon name="close" size={18} />
             </button>
           </div>
-          <div className="overflow-y-auto p-5">{children}</div>
+          <div className="overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
         </div>
       )}
     </dialog>
@@ -70,7 +97,12 @@ export function Toast({ message, onDone }: { message: string | null; onDone: () 
     return () => clearTimeout(t);
   }, [message]);
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4" role="status" aria-live="polite">
+    <div
+      className="pointer-events-none fixed inset-x-0 z-50 flex justify-center px-4"
+      style={{ bottom: "max(1rem, env(safe-area-inset-bottom))" }}
+      role="status"
+      aria-live="polite"
+    >
       {message && (
         <div className="pop-in max-w-md border-[3px] border-ink bg-sun px-4 py-2.5 text-center text-sm font-semibold text-ink shadow-[4px_4px_0_#0b0820]">
           {message}

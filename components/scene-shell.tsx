@@ -41,11 +41,17 @@ export function SceneShell({
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(15,10,38,0.25),rgba(15,10,38,0.7))]" />
       </div>
 
-      <header className="flex items-start justify-between gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
+      <header
+        className="flex items-start justify-between gap-4 px-4 sm:px-6"
+        style={{ paddingTop: "max(1rem, env(safe-area-inset-top))" }}
+      >
         <N7gdLogo className="w-[112px] sm:w-[150px]" />
       </header>
 
-      <main className="flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-4 sm:pt-0">
+      <main
+        className="flex flex-1 flex-col items-center justify-center px-4 pt-4 sm:pt-0"
+        style={{ paddingBottom: "max(2.5rem, env(safe-area-inset-bottom))" }}
+      >
         <div className="mb-6 flex flex-col items-center text-center">
           <h1>
             <Wordmark />

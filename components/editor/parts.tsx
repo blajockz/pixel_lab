@@ -288,9 +288,11 @@ export function MenuButton({
     const r = button.current.getBoundingClientRect();
     const w = menu.current.offsetWidth;
     const h = menu.current.offsetHeight;
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
     setPos({
-      left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)),
-      top: r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6,
+      left: Math.max(8, Math.min(r.left, vw - w - 8)),
+      top: r.bottom + 6 + h > vh ? Math.max(8, r.top - h - 6) : r.bottom + 6,
     });
   }, [open]);
 
@@ -310,14 +312,18 @@ export function MenuButton({
       setOpen(false);
       button.current?.focus();
     };
-    const onResize = () => setOpen(false);
+    const onDismiss = () => setOpen(false);
     document.addEventListener("pointerdown", onDown, true);
     window.addEventListener("keydown", onKey, true);
-    window.addEventListener("resize", onResize, { once: true });
+    window.addEventListener("resize", onDismiss);
+    window.addEventListener("scroll", onDismiss, true);
+    window.visualViewport?.addEventListener("resize", onDismiss);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onDismiss);
+      window.removeEventListener("scroll", onDismiss, true);
+      window.visualViewport?.removeEventListener("resize", onDismiss);
     };
   }, [open]);
 

@@ -118,7 +118,7 @@ function ReplaceColorBody({
       aria-label={c}
       title={c.toUpperCase()}
       onClick={onPick}
-      className={`aspect-square min-h-8 border-2 border-ink ${selected ? "outline-3 outline-offset-1 outline-violet" : ""}`}
+      className={`aspect-square min-h-10 border-2 border-ink sm:min-h-8 ${selected ? "outline-3 outline-offset-1 outline-violet" : ""}`}
       style={{ background: c }}
     />
   );
@@ -128,14 +128,14 @@ function ReplaceColorBody({
       <div>
         <p className="label">1. Colour to replace</p>
         {used.length ? (
-          <div className="grid grid-cols-8 gap-1.5">{used.map((c) => chip(c, c === from, () => setFrom(c)))}</div>
+          <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">{used.map((c) => chip(c, c === from, () => setFrom(c)))}</div>
         ) : (
           <p className="text-sm">Your drawing is empty.</p>
         )}
       </div>
       <div>
         <p className="label">2. New colour</p>
-        <div className="grid grid-cols-8 gap-1.5">{targets.map((c) => chip(c, c === to, () => setTo(c)))}</div>
+        <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">{targets.map((c) => chip(c, c === to, () => setTo(c)))}</div>
       </div>
       {from && (
         <p className="text-sm">

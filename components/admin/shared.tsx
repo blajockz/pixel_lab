@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { docToGrid, downloadDataUrl, gridToPngDataUrl, safeFilename } from "@/lib/pixels";
+import { docToGrid, downloadBlob, downloadDataUrl, gridToPngDataUrl, safeFilename } from "@/lib/pixels";
 import type { PixelDoc } from "@/lib/types";
+import { buildZip } from "@/lib/zip";
 import { PixelIcon, type IconName } from "../pixel-icon";
 import { Modal } from "../ui";
 
@@ -30,6 +31,24 @@ export function downloadPng(doc: PixelDoc, name: string) {
   downloadDataUrl(gridToPngDataUrl(docToGrid(doc), doc.size, 16), `${safeFilename(name)}.png`);
 }
 
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const base64 = dataUrl.split(",", 2)[1] ?? "";
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+/** Packs all artworks into a single .zip download (works on iOS Safari & Android Chrome). */
+export function downloadPngZip(items: { doc: PixelDoc; name: string }[], filename = "pixel-lab-artworks.zip") {
+  const entries = items.map(({ doc, name }) => ({
+    name: `${safeFilename(name)}.png`,
+    data: dataUrlToBytes(gridToPngDataUrl(docToGrid(doc), doc.size, 16)),
+  }));
+  const bytes = buildZip(entries);
+  downloadBlob(new Blob([bytes.buffer as ArrayBuffer], { type: "application/zip" }), filename);
+}
+
 /** Small icon + label button used in admin tables. */
 export function RowButton({
   icon,
@@ -53,7 +72,7 @@ export function RowButton({
       onClick={onClick}
       disabled={disabled}
       title={title ?? label}
-      className={`flex min-h-8 shrink-0 items-center gap-1 border-2 border-ink px-1.5 text-[0.7rem] font-semibold text-ink shadow-[2px_2px_0_#0b0820] hover:enabled:-translate-y-px disabled:opacity-40 ${bg}`}
+      className={`flex min-h-10 shrink-0 items-center gap-1 border-2 border-ink px-2.5 text-xs font-semibold text-ink shadow-[2px_2px_0_#0b0820] hover:enabled:-translate-y-px disabled:opacity-40 sm:min-h-8 sm:px-1.5 sm:text-[0.7rem] ${bg}`}
     >
       <PixelIcon name={icon} size={12} /> {label}
     </button>

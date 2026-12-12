@@ -152,6 +152,18 @@ export function ToolOptionsBar({
         />
       )}
 
+      {tool === "zoom" && (
+        <Segmented
+          label="Zoom"
+          value={options.zoomMode}
+          onChange={set("zoomMode")}
+          options={[
+            { value: "in", label: "In (+)", icon: "zoomIn" },
+            { value: "out", label: "Out (−)", icon: "zoomOut" },
+          ]}
+        />
+      )}
+
       {tool === "move" && (
         <span className="hidden shrink-0 text-xs text-lilac 2xl:inline">
           {hasSelection ? "Moves the selected pixels." : "Nothing selected: moves the whole layer."}

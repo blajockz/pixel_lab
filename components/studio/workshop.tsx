@@ -217,16 +217,21 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   return (
     <div className="grid-bg flex min-h-dvh flex-col lg:h-dvh">
       {/* ------------------------------------------------ top bar */}
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b-4 border-ink bg-night-2 px-3 py-2 sm:px-4">
-        <div className="flex items-center gap-3">
-          <N7gdLogo className="w-[64px]" />
-          <Wordmark size="sm" />
+      <header
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b-4 border-ink bg-night-2 px-3 py-2 sm:gap-x-4 sm:gap-y-2 sm:px-4"
+        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+      >
+        <div className="flex items-center gap-2 sm:gap-3">
+          <N7gdLogo className="w-[46px] sm:w-[64px]" />
+          <span className="hidden sm:inline-flex">
+            <Wordmark size="sm" />
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="badge" title="Pseudonym">
+        <div className="order-3 flex w-full items-center gap-2 overflow-x-auto pb-0.5 text-sm sm:order-none sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
+          <span className="badge shrink-0" title="Pseudonym">
             <PixelIcon name="user" size={12} /> {participant.pseudonym}
           </span>
-          <span className="badge !bg-night-3 !text-cream" title="Session ID">
+          <span className="badge hidden shrink-0 !bg-night-3 !text-cream sm:inline-flex" title="Session ID">
             {participant.sessionCode}
           </span>
           <CategoryTabs
@@ -238,15 +243,15 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           />
           <button
             type="button"
-            className="badge cursor-pointer !bg-cyan hover:-translate-y-px"
+            className="badge shrink-0 cursor-pointer !bg-cyan hover:-translate-y-px"
             onClick={() => setSizeOpen(true)}
             title="Canvas size — click to change"
             aria-label={`Canvas ${size} by ${size}. Change canvas size`}
           >
-            <PixelIcon name="grid" size={12} /> Canvas {size}×{size}
+            <PixelIcon name="grid" size={12} /> {size}×{size}
           </button>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
           {live && <ChallengeTimer challenge={live.challenge} />}
           <span className={`badge ${STATUS_STYLE[status]}`} role="status" aria-live="polite">
             {STATUS_LABEL[status]}
@@ -405,7 +410,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
             <>
               <select
                 aria-label="Export scale"
-                className="input !min-h-8 !w-auto !py-0 !pl-1.5 text-xs"
+                className="input !min-h-10 !w-auto !py-0 !pl-1.5 text-base lg:!min-h-8 lg:text-xs"
                 value={exportScale}
                 onChange={(e) => setExportScale(Number(e.target.value))}
               >
@@ -417,7 +422,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
               </select>
               <button
                 type="button"
-                className="flex min-h-8 shrink-0 items-center gap-1 border-2 border-ink bg-cream px-2 text-xs font-semibold text-ink disabled:opacity-40"
+                className="flex min-h-10 shrink-0 items-center gap-1 border-2 border-ink bg-cream px-2 text-xs font-semibold text-ink disabled:opacity-40 lg:min-h-8"
                 onClick={exportPng}
                 disabled={isEmptyGrid(grid)}
               >

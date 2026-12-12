@@ -110,7 +110,7 @@ function ColorMixer({ color, onChange, onAdd }: { color: string; onChange: (c: s
         aria-valuemax={360}
         aria-valuenow={Math.round(h)}
         tabIndex={0}
-        className="relative h-4 w-full cursor-pointer border-2 border-ink"
+        className="relative h-7 w-full cursor-pointer border-2 border-ink lg:h-4"
         style={{ background: "linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)", touchAction: "none" }}
         onPointerDown={(e) => drag(e.currentTarget, e, (fx) => emit([fx * 359.9, s, v]))}
         onKeyDown={(e) => {
@@ -120,7 +120,7 @@ function ColorMixer({ color, onChange, onAdd }: { color: string; onChange: (c: s
           e.preventDefault();
         }}
       >
-        <span className="pointer-events-none absolute -top-1 h-5 w-1.5 -translate-x-1/2 border-2 border-ink bg-white" style={{ left: `${(h / 360) * 100}%` }} />
+        <span className="pointer-events-none absolute -top-1 h-8 w-2 -translate-x-1/2 border-2 border-ink bg-white lg:h-5 lg:w-1.5" style={{ left: `${(h / 360) * 100}%` }} />
       </div>
       <div className="flex items-center gap-2">
         <label htmlFor={hexId} className="text-xs font-semibold text-lilac">
@@ -128,7 +128,7 @@ function ColorMixer({ color, onChange, onAdd }: { color: string; onChange: (c: s
         </label>
         <input
           id={hexId}
-          className="input !min-h-9 !py-1 font-mono text-sm uppercase"
+          className="input !min-h-10 !py-1 font-mono text-base uppercase lg:!min-h-9 lg:text-sm"
           value={hex}
           maxLength={7}
           spellCheck={false}
@@ -204,7 +204,7 @@ export function ColorPanel({
           onColor(c, "secondary");
         }}
         className={`relative aspect-square border-2 border-ink transition-transform duration-75 hover:-translate-y-0.5 ${
-          opts?.small ? "min-h-6" : "min-h-7"
+          opts?.small ? "min-h-9 lg:min-h-6" : "min-h-10 lg:min-h-7"
         } ${isPrimary ? "z-10 outline-3 outline-offset-1 outline-cyan" : isSecondary ? "outline-2 outline-offset-1 outline-magenta" : ""} ${
           blocked ? "opacity-35" : ""
         }`}
@@ -263,7 +263,7 @@ export function ColorPanel({
             <span className="font-semibold">Secondary</span> <span className="font-mono uppercase">{secondary}</span>
           </p>
         </div>
-        <button type="button" onClick={onSwap} className="btn btn-sm btn-ghost shrink-0 !min-h-8 !px-2 !text-xs" title="Swap colours (X)">
+        <button type="button" onClick={onSwap} className="btn btn-sm btn-ghost shrink-0 !min-h-10 !px-2.5 !text-xs lg:!min-h-8 lg:!px-2" title="Swap colours (X)">
           <PixelIcon name="swap" size={12} /> Swap
         </button>
       </div>
@@ -275,7 +275,7 @@ export function ColorPanel({
         {customAllowed ? (
           <select
             aria-label="Palette preset"
-            className="input !min-h-8 !w-auto min-w-0 flex-1 !py-0.5 text-xs"
+            className="input !min-h-10 !w-auto min-w-0 flex-1 !py-0.5 text-base lg:!min-h-8 lg:text-xs"
             value={preset}
             onChange={(e) => onPreset(e.target.value)}
           >
@@ -291,7 +291,7 @@ export function ColorPanel({
         {customAllowed && (
           <button
             type="button"
-            className="btn btn-sm btn-ghost shrink-0 !min-h-8 !px-2 !text-xs"
+            className="btn btn-sm btn-ghost shrink-0 !min-h-10 !px-2.5 !text-xs lg:!min-h-8 lg:!px-2"
             aria-expanded={mixerOpen}
             onClick={() => setMixerOpen((o) => !o)}
             title="Mix a custom colour"
@@ -305,7 +305,7 @@ export function ColorPanel({
           <ColorMixer color={current} onChange={(c) => onColor(c, target)} onAdd={onAddColor} />
         </div>
       )}
-      <div className="mt-2 grid grid-cols-8 gap-1.5" role="group" aria-label="Palette">
+      <div className="mt-2 grid grid-cols-6 gap-1.5 sm:grid-cols-8" role="group" aria-label="Palette">
         {swatches.map((c) => swatch(c))}
       </div>
 
@@ -315,7 +315,7 @@ export function ColorPanel({
           <span className="shrink-0 text-[0.7rem] font-semibold" title="Colours in your drawing">
             Used
           </span>
-          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [&>button]:w-6 [&>button]:shrink-0">
+          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [&>button]:w-9 [&>button]:shrink-0 lg:gap-1 lg:[&>button]:w-6">
             {usedList.slice(0, 40).map((c) => swatch(c, { small: true }))}
           </div>
           <button type="button" className="shrink-0 text-[0.7rem] font-semibold text-cyan underline underline-offset-2" onClick={onReplace}>

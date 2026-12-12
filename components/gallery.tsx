@@ -183,11 +183,25 @@ export function Gallery() {
     }
   }
 
+  useEffect(() => {
+    const onFs = () => {
+      if (!document.fullscreenElement) setProjector(false);
+    };
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
   function toggleProjector() {
     const next = !projector;
     setProjector(next);
-    if (next) document.documentElement.requestFullscreen?.().catch(() => {});
-    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    const el = document.documentElement;
+    if (next) {
+      if (typeof el.requestFullscreen === "function") {
+        el.requestFullscreen().catch(() => {});
+      }
+    } else if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+      document.exitFullscreen().catch(() => {});
+    }
   }
 
   const entries = gallery?.entries.filter((e) => filter === "all" || e.category === filter) ?? [];
@@ -196,7 +210,10 @@ export function Gallery() {
 
   return (
     <div className="grid-bg min-h-dvh">
-      <header className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2">
+      <header
+        className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2"
+        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+      >
         <N7gdLogo className="w-[64px]" />
         <Wordmark size="sm" />
         <h1 className="font-pixel ml-1 text-xl text-cyan">Gallery</h1>

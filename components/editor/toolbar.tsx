@@ -39,7 +39,7 @@ export function Toolbar({
   const [hovered, setHovered] = useState<ToolId | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
-  const press = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean } | null>(null);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean; x: number; y: number } | null>(null);
   /** Right button held since it opened the menu: tracks the last hovered sub-tool. */
   const rightDrag = useRef<{ last: ToolId | null } | null>(null);
 
@@ -72,8 +72,8 @@ export function Toolbar({
     const r = opener.current.getBoundingClientRect();
     // Layout size (not getBoundingClientRect): the pop-in animation scales the menu.
     const m = { width: menu.offsetWidth, height: menu.offsetHeight };
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
     let left: number;
     let top: number;
     if (open.vertical) {
@@ -84,7 +84,7 @@ export function Toolbar({
       left = Math.min(Math.max(8, r.left), vw - m.width - 8);
       top = r.top - m.height - 8 >= 8 ? r.top - m.height - 8 : Math.min(r.bottom + 8, vh - m.height - 8);
     }
-    setPos({ left, top: Math.max(8, top) });
+    setPos({ left: Math.max(8, left), top: Math.max(8, top) });
   }, [open]);
 
   // Once visible, focus the selected item (keyboard users) unless dragging.
@@ -92,25 +92,29 @@ export function Toolbar({
     if (pos && !rightDrag.current) (menuRef.current?.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus();
   }, [pos]);
 
-  // Close on outside press / resize; Escape closes from anywhere.
+  // Close on outside press / resize / scroll; Escape closes from anywhere.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
       if (menuRef.current?.contains(e.target as Node) || opener.current?.contains(e.target as Node)) return;
       close(false);
     };
-    const onResize = () => close(false);
+    const onDismiss = () => close(false);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
       close();
     };
     document.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", onDismiss);
+    window.addEventListener("scroll", onDismiss, true);
+    window.visualViewport?.addEventListener("resize", onDismiss);
     window.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onDismiss);
+      window.removeEventListener("scroll", onDismiss, true);
+      window.visualViewport?.removeEventListener("resize", onDismiss);
       window.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
@@ -217,21 +221,31 @@ export function Toolbar({
               const button = e.currentTarget;
               press.current = {
                 fired: false,
+                x: e.clientX,
+                y: e.clientY,
                 timer: setTimeout(() => {
                   if (press.current) press.current.fired = true;
                   openMenu(g, button);
                 }, LONG_PRESS),
               };
             }}
+            onPointerMove={(e) => {
+              if (!press.current || press.current.fired) return;
+              if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 8) {
+                clearTimeout(press.current.timer);
+                press.current = null;
+              }
+            }}
             onPointerUp={() => press.current && !press.current.fired && (clearTimeout(press.current.timer), (press.current = null))}
+            onPointerCancel={() => press.current && (clearTimeout(press.current.timer), (press.current = null))}
             onPointerLeave={() => press.current && !press.current.fired && (clearTimeout(press.current.timer), (press.current = null))}
-            className={`relative flex min-h-[2.95rem] w-[4rem] shrink-0 flex-col items-center justify-center gap-1 border-[3px] border-ink px-0.5 py-1 text-[0.6rem] font-semibold leading-none transition-transform duration-75 ${
+            className={`relative flex min-h-[2.95rem] w-[4rem] shrink-0 select-none flex-col items-center justify-center gap-1 border-[3px] border-ink px-0.5 py-1 text-[0.6rem] font-semibold leading-none transition-transform duration-75 [-webkit-touch-callout:none] ${
               active
                 ? "translate-x-[2px] translate-y-[2px] bg-cyan text-ink shadow-[1px_1px_0_#0b0820]"
                 : "bg-cream text-ink shadow-[3px_3px_0_#0b0820] hover:-translate-x-px hover:-translate-y-px"
-            } ${isKit ? "lg:mt-1.5" : ""}`}
-            // Kit tools wear the category colour.
-            style={isKit ? { background: active ? kit.accent : `color-mix(in srgb, ${kit.accent} 35%, #f7f1e3)` } : undefined}
+            } ${isKit ? "lg:mt-1.5" : ""} ${isKit && !active ? "kit-tint-35" : ""}`}
+            // Kit tools wear the category colour (with solid fallback for iOS < 16.2).
+            style={isKit ? ({ background: active ? kit.accent : undefined, "--kit-accent": kit.accent } as React.CSSProperties) : undefined}
           >
             {isKit && (
               <span className="font-pixel absolute -top-2 left-0.5 border border-ink bg-ink px-0.5 text-[0.5rem] leading-none text-cream" aria-hidden>

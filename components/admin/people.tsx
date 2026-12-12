@@ -290,8 +290,60 @@ export function RegistrationsAdmin({ snap, act, ask }: { snap: AdminSnapshot; ac
       {list.length === 0 ? (
         <p className="panel-dark p-6 text-center">{snap.registrations.length ? "No registration matches." : "No registrations yet."}</p>
       ) : (
-        <div className="panel-dark overflow-x-auto">
-          <table className="w-full min-w-[60rem] text-left text-sm">
+        <>
+          {/* Mobile card layout (avoids horizontal scrolling a 960px table on phones) */}
+          <ul className="space-y-3 md:hidden">
+            {list.map((r) => (
+              <li key={r.id} className={`panel-dark space-y-2 p-3 text-sm ${r.blocked ? "opacity-60" : ""}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-cream">{r.fullName}</span>
+                  <div className="flex flex-wrap gap-1">
+                    {r.checkedIn ? <span className="badge !bg-success">Checked in</span> : <span className="badge !bg-[#4a4560] !text-cream">Not yet</span>}
+                    {r.blocked && <span className="badge !bg-danger">Blocked</span>}
+                  </div>
+                </div>
+                <div className="space-y-0.5 text-xs text-lilac">
+                  <p className="font-mono text-cream/90">{formatPhone(r.phone)}</p>
+                  <p>
+                    {r.field} · {r.academicYear} · {r.affiliation === "extern" ? `Extern (${r.school ?? "—"})` : "Intern"}
+                  </p>
+                  <p>Registered {fmtTime(r.createdAt)}</p>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <RowButton icon="rename" label="Edit" onClick={() => setEditing(r)} />
+                  <RowButton
+                    icon={r.blocked ? "unlock" : "ban"}
+                    label={r.blocked ? "Unblock" : "Block"}
+                    tone="warn"
+                    onClick={() => act(() => adminSetBlocked(r.id, !r.blocked), `${r.fullName} ${r.blocked ? "unblocked" : "blocked"}`)}
+                  />
+                  <RowButton
+                    icon="trash"
+                    label="Delete"
+                    tone="danger"
+                    onClick={() =>
+                      ask({
+                        title: "Delete this registration?",
+                        danger: true,
+                        confirmLabel: "Delete",
+                        message: (
+                          <>
+                            <strong>{r.fullName}</strong> will be removed
+                            {r.checkedIn ? ", together with their participant session, drawing, artwork and vote" : ""}. This cannot be undone.
+                          </>
+                        ),
+                        onConfirm: () => act(() => adminDeleteRegistration(r.id), "Registration deleted"),
+                      })
+                    }
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* Desktop table */}
+          <div className="panel-dark hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[60rem] text-left text-sm">
             <thead className="font-pixel bg-night-3 text-lilac">
               <tr>
                 <th className="px-3 py-2">Name</th>
@@ -353,7 +405,8 @@ export function RegistrationsAdmin({ snap, act, ask }: { snap: AdminSnapshot; ac
               ))}
             </tbody>
           </table>
-        </div>
+          </div>
+        </>
       )}
       <p className="text-xs text-lilac">
         {list.length} of {snap.registrations.length} shown · {snap.registrations.filter((r) => r.checkedIn).length} checked in ·{" "}

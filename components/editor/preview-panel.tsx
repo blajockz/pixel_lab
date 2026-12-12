@@ -71,7 +71,7 @@ export function PreviewPanel({
       ) : showing === "scene" ? (
         scene
       ) : (
-        <div className="flex items-end gap-3" title="Is your subject recognisable this small? The jury checks readability.">
+        <div className="flex flex-wrap items-end gap-3" title="Is your subject recognisable this small? The jury checks readability.">
           <figure className="text-center">
             <canvas ref={ref1} width={size} height={size} className={`pixelated border-2 border-ink ${bg === "checker" ? "checker" : ""}`} style={style(1)} />
             <figcaption className="text-[0.65rem] text-lilac">1×</figcaption>
@@ -94,7 +94,7 @@ export function PreviewPanel({
                 role="radio"
                 aria-checked={bg === v}
                 onClick={() => setBg(v)}
-                className={`min-h-7 border-2 border-ink px-2 text-xs font-semibold ${bg === v ? "bg-cyan text-ink" : "bg-night-3 text-cream"}`}
+                className={`min-h-9 border-2 border-ink px-2 text-xs font-semibold lg:min-h-7 ${bg === v ? "bg-cyan text-ink" : "bg-night-3 text-cream"}`}
               >
                 {l}
               </button>
