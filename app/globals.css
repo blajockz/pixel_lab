@@ -382,6 +382,16 @@ body {
   transform: translate(-50%, -50%);
 }
 
+/* 16:9 full-bleed cover anchored at (50%, 70%) for SceneShell so SVG effects stay pixel-locked. */
+.scene-cover {
+  position: absolute;
+  left: 50%;
+  top: 70%;
+  width: max(100vw, 177.78dvh);
+  aspect-ratio: 16 / 9;
+  transform: translate(-50%, -70%);
+}
+
 /* Portrait phones: feather top & bottom edges of the 16:9 art into the blurred sky/lake. */
 @media (max-aspect-ratio: 16 / 9) {
   .stage-art {
@@ -403,8 +413,9 @@ body {
   }
 }
 .splash-star {
+  transform-box: fill-box;
+  transform-origin: center;
   animation: splash-twinkle 3s steps(3) infinite;
-  box-shadow: 0 0 6px rgba(233, 220, 255, 0.85);
 }
 
 @keyframes splash-petal {
@@ -424,6 +435,8 @@ body {
   }
 }
 .splash-petal {
+  transform-box: fill-box;
+  transform-origin: center;
   animation: splash-petal 7.5s linear infinite;
 }
 
@@ -453,6 +466,252 @@ body {
 }
 .splash-glow {
   animation: splash-glow 4.5s ease-in-out infinite;
+}
+
+/* Cozy porch lantern candle-flicker. */
+@keyframes scene-lantern {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  58% {
+    opacity: 0.82;
+    transform: scale(0.99);
+  }
+  80% {
+    opacity: 0.96;
+    transform: scale(1.04);
+  }
+}
+.scene-lantern {
+  animation: scene-lantern 3.2s ease-in-out infinite;
+}
+
+/* Pixel-art chimney smoke: emerges from (1496, 452), curls up-right and dissolves below the upper cloud. */
+@keyframes scene-smoke-a {
+  0% {
+    opacity: 0;
+    transform: translate3d(0px, 6px, 0) scale(0.65);
+  }
+  12% {
+    opacity: 0.92;
+    transform: translate3d(6px, -10px, 0) scale(0.85);
+  }
+  42% {
+    opacity: 0.78;
+    transform: translate3d(24px, -46px, 0) scale(1.12);
+  }
+  74% {
+    opacity: 0.44;
+    transform: translate3d(44px, -84px, 0) scale(1.38);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(60px, -114px, 0) scale(1.62);
+  }
+}
+@keyframes scene-smoke-b {
+  0% {
+    opacity: 0;
+    transform: translate3d(-2px, 6px, 0) scale(0.6);
+  }
+  14% {
+    opacity: 0.88;
+    transform: translate3d(2px, -12px, 0) scale(0.85);
+  }
+  46% {
+    opacity: 0.72;
+    transform: translate3d(18px, -50px, 0) scale(1.18);
+  }
+  76% {
+    opacity: 0.38;
+    transform: translate3d(38px, -88px, 0) scale(1.44);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(52px, -118px, 0) scale(1.68);
+  }
+}
+@keyframes scene-smoke-c {
+  0% {
+    opacity: 0;
+    transform: translate3d(2px, 6px, 0) scale(0.68);
+  }
+  12% {
+    opacity: 0.9;
+    transform: translate3d(10px, -10px, 0) scale(0.88);
+  }
+  44% {
+    opacity: 0.74;
+    transform: translate3d(28px, -44px, 0) scale(1.15);
+  }
+  75% {
+    opacity: 0.4;
+    transform: translate3d(48px, -80px, 0) scale(1.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(66px, -110px, 0) scale(1.65);
+  }
+}
+.scene-smoke {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.scene-smoke-a {
+  animation: scene-smoke-a 4.8s linear infinite;
+}
+.scene-smoke-b {
+  animation: scene-smoke-b 4.8s linear infinite;
+}
+.scene-smoke-c {
+  animation: scene-smoke-c 4.8s linear infinite;
+}
+
+@keyframes scene-smoke-wisp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0px, 4px, 0);
+  }
+  18% {
+    opacity: 0.8;
+    transform: translate3d(10px, -16px, 0);
+  }
+  60% {
+    opacity: 0.5;
+    transform: translate3d(36px, -62px, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(58px, -102px, 0);
+  }
+}
+.scene-smoke-wisp {
+  animation: scene-smoke-wisp 4.4s steps(14) infinite;
+}
+
+/* Lake moonlight reflection subtle horizontal pixel ripples. */
+@keyframes scene-shimmer {
+  0%,
+  100% {
+    opacity: 0.08;
+    transform: translate3d(-8px, 0, 0);
+  }
+  50% {
+    opacity: 0.36;
+    transform: translate3d(8px, 0, 0);
+  }
+}
+.scene-shimmer {
+  animation: scene-shimmer 3.4s steps(4) infinite;
+}
+
+/* Drifting pixel-art sky clouds (seamless full-width left-to-right loop). */
+@keyframes scene-cloud-drift {
+  0% {
+    transform: translate3d(-580px, 0, 0);
+  }
+  100% {
+    transform: translate3d(1640px, 0, 0);
+  }
+}
+.scene-cloud {
+  animation: scene-cloud-drift 72s linear infinite;
+}
+
+/* Parabolic pixel-art dolphin leap in the open lake (858, 846) -> apex (930, 766) -> dive (1002, 846). */
+@keyframes scene-dolphin-jump {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translate3d(852px, 874px, 0) rotate(-46deg);
+  }
+  13% {
+    opacity: 1;
+    transform: translate3d(862px, 842px, 0) rotate(-42deg);
+  }
+  19% {
+    opacity: 1;
+    transform: translate3d(886px, 792px, 0) rotate(-26deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(930px, 766px, 0) rotate(0deg);
+  }
+  31% {
+    opacity: 1;
+    transform: translate3d(974px, 792px, 0) rotate(26deg);
+  }
+  37% {
+    opacity: 1;
+    transform: translate3d(998px, 842px, 0) rotate(44deg);
+  }
+  41%,
+  100% {
+    opacity: 0;
+    transform: translate3d(1010px, 876px, 0) rotate(48deg);
+  }
+}
+.scene-dolphin {
+  animation: scene-dolphin-jump 8.4s linear infinite;
+}
+
+/* Synchronized pixel splash droplets & ripples at launch (12–24%) and dive (36–50%). */
+@keyframes scene-splash-launch {
+  0%,
+  11% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.7);
+  }
+  15% {
+    opacity: 0.95;
+    transform: translate3d(0, -4px, 0) scale(1);
+  }
+  23% {
+    opacity: 0.45;
+    transform: translate3d(0, 2px, 0) scale(1.15);
+  }
+  27%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(1.22);
+  }
+}
+.scene-splash-launch {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: scene-splash-launch 8.4s ease-out infinite;
+}
+
+@keyframes scene-splash-dive {
+  0%,
+  35% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.7);
+  }
+  39% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1.04);
+  }
+  47% {
+    opacity: 0.5;
+    transform: translate3d(0, 2px, 0) scale(1.18);
+  }
+  52%,
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(1.25);
+  }
+}
+.scene-splash-dive {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: scene-splash-dive 8.4s ease-out infinite;
 }
 
 /* Crisp pixel-segment highlight on the loading bar. */

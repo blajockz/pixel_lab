@@ -302,6 +302,9 @@ export function Admin() {
           <Link href="/organizer" target="_blank" className="btn btn-sm btn-ghost" title="Open the host panel (you are signed in as host too)">
             <PixelIcon name="star" size={14} /> Host panel
           </Link>
+          <Link href="/projector" target="_blank" className="btn btn-sm btn-cyan" title="Open live room projector dashboard">
+            <PixelIcon name="clock" size={14} /> Live screen
+          </Link>
           <Link href="/gallery" target="_blank" className="btn btn-sm btn-ghost">
             <PixelIcon name="gallery" size={14} /> Gallery
           </Link>

@@ -3,9 +3,12 @@
 import { useState } from "react";
 import { ApiError, submit, type Me } from "@/lib/api";
 import { categoryName } from "@/lib/catalog";
-import { gridToDoc, isEmptyGrid, type Grid } from "@/lib/pixels";
+import { downloadCollectorCard } from "@/lib/collector-card";
+import { isEmptyGrid, type Grid } from "@/lib/pixels";
+import { attachTimelapse } from "@/lib/timelapse";
 import type { CanvasSize, ParticipantView, PixelDoc } from "@/lib/types";
 import { Artwork } from "../artwork";
+import { PixelIcon } from "../pixel-icon";
 import { Modal } from "../ui";
 
 type Props = {
@@ -14,6 +17,7 @@ type Props = {
   participant: ParticipantView;
   grid: Grid;
   size: CanvasSize;
+  snapshots?: PixelDoc[];
   before: PixelDoc | null;
   constraintName: string | null;
   compliance: string | null;
@@ -37,6 +41,7 @@ function SubmitDialogBody({
   participant,
   grid,
   size,
+  snapshots,
   before,
   constraintName,
   compliance,
@@ -50,7 +55,7 @@ function SubmitDialogBody({
   const [busy, setBusy] = useState(false);
   const [justSubmitted, setJustSubmitted] = useState(false);
   const empty = isEmptyGrid(grid);
-  const doc = gridToDoc(grid, size);
+  const doc = attachTimelapse(grid, size, snapshots ?? []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -85,9 +90,27 @@ function SubmitDialogBody({
         <strong>{submission.title}</strong> is in the gallery list. You can still improve it and submit again while
         submissions are open: your entry will be replaced.
       </p>
-      <button type="button" className="btn btn-primary" onClick={onClose} autoFocus>
-        Back to my canvas
-      </button>
+      <div className="flex flex-wrap justify-center gap-3">
+        <button
+          type="button"
+          className="btn btn-cyan"
+          onClick={() =>
+            void downloadCollectorCard({
+              doc,
+              title: submission.title,
+              pseudonym: participant.pseudonym ?? "Artist",
+              category: participant.category,
+              number: submission.number,
+              constraintName,
+            })
+          }
+        >
+          <PixelIcon name="star" size={16} /> Download Collector Card
+        </button>
+        <button type="button" className="btn btn-primary" onClick={onClose} autoFocus>
+          Back to my canvas
+        </button>
+      </div>
     </div>
   ) : (
     <form onSubmit={onSubmit} noValidate className="grid gap-5 sm:grid-cols-[1fr_1fr]">

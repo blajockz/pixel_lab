@@ -18,7 +18,9 @@ import {
   safeFilename,
 } from "@/lib/pixels";
 import { rulesFor } from "@/lib/rules";
-import { useLiveState } from "@/lib/use-live";
+import { appendTimelapseSnapshot } from "@/lib/timelapse";
+import { remainingMs, useLiveState, useNow } from "@/lib/use-live";
+import { downloadCollectorCard } from "@/lib/collector-card";
 import type { CanvasSize, Draft, PixelDoc } from "@/lib/types";
 import { Artwork } from "../artwork";
 import { Editor } from "../editor/editor";
@@ -34,7 +36,13 @@ import { SubmitDialog } from "./submit-dialog";
 import { STATUS_LABEL, useAutosave, type SaveStatus } from "./use-autosave";
 
 /** Newest copy between this device and the server (respecting admin clears). */
-function pickInitial(me: Me): { doc: PixelDoc; before: Draft["before"]; layers: Draft["layers"] } {
+function pickInitial(me: Me): {
+  doc: PixelDoc;
+  before: Draft["before"];
+  layers: Draft["layers"];
+  snapshots: PixelDoc[];
+  recoveredLocal: boolean;
+} {
   const id = me.participant.id;
   let local = readLocalDraft(id);
   if (local && me.draftClearedAt > 0 && local.updatedAt < me.draftClearedAt) {
@@ -42,13 +50,26 @@ function pickInitial(me: Me): { doc: PixelDoc; before: Draft["before"]; layers: 
     local = null;
   }
   const server = me.draft;
-  if (local && (!server || local.updatedAt >= server.updatedAt))
-    return { doc: local.doc, before: local.before, layers: local.layers ?? null };
-  if (server) {
-    writeLocalDraft(id, { ...server, synced: true });
-    return { doc: server.doc, before: server.before, layers: server.layers ?? null };
+  if (local && (!server || local.updatedAt >= server.updatedAt)) {
+    return {
+      doc: local.doc,
+      before: local.before,
+      layers: local.layers ?? null,
+      snapshots: local.snapshots ?? [],
+      recoveredLocal: !local.synced && local.doc.data.some((k) => k > 0),
+    };
   }
-  return { doc: emptyDoc(32), before: null, layers: null };
+  if (server) {
+    writeLocalDraft(id, { ...server, snapshots: local?.snapshots, synced: true });
+    return {
+      doc: server.doc,
+      before: server.before,
+      layers: server.layers ?? null,
+      snapshots: local?.snapshots ?? [],
+      recoveredLocal: false,
+    };
+  }
+  return { doc: emptyDoc(32), before: null, layers: null, snapshots: [], recoveredLocal: false };
 }
 
 const STATUS_STYLE: Record<SaveStatus, string> = {
@@ -69,7 +90,11 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const grid = doc.composite;
   const size = doc.size;
   const lastClearedAt = useRef(me.draftClearedAt);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(() =>
+    initial.recoveredLocal ? "Recovered your unsaved drawing from this device." : null,
+  );
+  const snapshotsRef = useRef<PixelDoc[]>(initial.snapshots);
+  const lastSnapAt = useRef(0);
   const onServerNewer = useCallback(() => {
     setToast("A newer version exists on the server. Reload the page to sync.");
   }, []);
@@ -96,6 +121,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [hue, setHue] = useState<{ announcementId: string; value: number } | null>(null);
   const [seenAnnouncement, setSeenAnnouncement] = useState(initial.before?.announcementId ?? null);
   const [submitOpen, setSubmitOpen] = useState(false);
+  const [submitSnapshots, setSubmitSnapshots] = useState<PixelDoc[]>(initial.snapshots);
   const [submission, setSubmission] = useState(me.submission);
   const [guideVisible, setGuideVisible] = useState(true);
   const [pausedGuide, setPausedGuide] = useState<PixelDoc | null>(null);
@@ -133,8 +159,10 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveVersion, onUnauthorized, participant.id]);
 
-  // ---------------------------------------------------------- autosave
-  // Every change to the pixels or layers (not the selection) is saved.
+  // ---------------------------------------------------------- autosave & timelapse capture
+  // Every change to the pixels or layers (not the selection) is saved locally
+  // immediately and mirrored to the server; lightweight keyframes are also
+  // captured for stroke time-lapse replay on submit.
   const firstRender = useRef(true);
   const { layers } = doc;
   const docState = doc.state;
@@ -143,10 +171,32 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       firstRender.current = false;
       return;
     }
-    record(gridToDoc(grid, size), { layers: storedLayers(docState) });
+    const nextDoc = gridToDoc(grid, size);
+    const now = Date.now();
+    if (!isEmptyGrid(grid) && (snapshotsRef.current.length === 0 || now - lastSnapAt.current >= 1800)) {
+      lastSnapAt.current = now;
+      snapshotsRef.current = appendTimelapseSnapshot(snapshotsRef.current, nextDoc);
+    }
+    record(nextDoc, { layers: storedLayers(docState), snapshots: snapshotsRef.current });
     // docState changes with the selection too; layers/size/grid are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, size, grid, record]);
+
+  // Gentle Last Call nudges at 5 min and 1 min left during a running challenge.
+  const nowClock = useNow(live?.challenge.status === "running" ? 2000 : 60_000);
+  const nudged = useRef<{ five: boolean; one: boolean }>({ five: false, one: false });
+  useEffect(() => {
+    if (!live || live.challenge.status !== "running") return;
+    const left = remainingMs(live.challenge, nowClock);
+    if (left === null) return;
+    if (left <= 60_000 && left > 0 && !nudged.current.one) {
+      nudged.current.one = true;
+      setToast("1 minute left — save and submit your pixel art!");
+    } else if (left <= 5 * 60_000 && left > 60_000 && !nudged.current.five) {
+      nudged.current.five = true;
+      setToast("5 minutes left! Finish up your details.");
+    }
+  }, [live, nowClock]);
 
   // ---------------------------------------------------------- constraint
   const constraint = live?.constraint ?? null;
@@ -261,7 +311,14 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
               <PixelIcon name="gallery" size={16} /> Gallery
             </Link>
           )}
-          <button type="button" className="btn btn-sm btn-magenta" onClick={() => setSubmitOpen(true)}>
+          <button
+            type="button"
+            className="btn btn-sm btn-magenta"
+            onClick={() => {
+              setSubmitSnapshots([...snapshotsRef.current]);
+              setSubmitOpen(true);
+            }}
+          >
             <PixelIcon name="send" size={16} /> {submission ? "Submitted" : "Submit"}
           </button>
           <button
@@ -426,7 +483,26 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
                 onClick={exportPng}
                 disabled={isEmptyGrid(grid)}
               >
-                <PixelIcon name="download" size={13} /> Export PNG
+                <PixelIcon name="download" size={13} /> PNG
+              </button>
+              <button
+                type="button"
+                className="flex min-h-10 shrink-0 items-center gap-1 border-2 border-ink bg-cyan px-2 text-xs font-semibold text-ink disabled:opacity-40 lg:min-h-8"
+                onClick={() => {
+                  void downloadCollectorCard({
+                    doc: gridToDoc(grid, size),
+                    title: submission?.title ?? "My Pixel Art",
+                    pseudonym: participant.pseudonym ?? "Artist",
+                    category,
+                    number: submission?.number ?? null,
+                    constraintName: info?.name ?? null,
+                  });
+                  setToast("Collector Card PNG downloaded!");
+                }}
+                disabled={isEmptyGrid(grid)}
+                title="Download a shareable 1080×1350 N7GD Collector Card"
+              >
+                <PixelIcon name="star" size={13} /> Card
               </button>
             </>
           }
@@ -470,6 +546,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         participant={{ ...participant, category }}
         grid={grid}
         size={size}
+        snapshots={submitSnapshots}
         before={before && announcementId === before.announcementId && before.doc.data.some((k) => k > 0) ? before.doc : null}
         constraintName={info?.name ?? null}
         compliance={compliance}

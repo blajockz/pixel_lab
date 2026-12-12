@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-transform-types --import ./tests/register-loader.mjs --test tests/core.test.ts tests/editor.test.ts tests/security.test.ts tests/zip.test.ts",
+    "test": "node --experimental-transform-types --import ./tests/register-loader.mjs --test tests/core.test.ts tests/editor.test.ts tests/security.test.ts tests/zip.test.ts tests/priorities.test.ts",
     "test:api": "node --experimental-transform-types --import ./tests/register-loader.mjs --test tests/api.test.ts"
   },
   "dependencies": {

@@ -10,6 +10,8 @@ export type PixelDoc = {
   size: CanvasSize;
   colors: string[];
   data: number[];
+  /** Optional RLE-encoded stroke keyframes for time-lapse replay. */
+  timelapse?: string[];
 };
 
 export type CategoryId = "objects" | "characters" | "moroccan";
@@ -136,9 +138,15 @@ export type GalleryEntry = {
   mine: boolean;
 };
 
+export type PodiumSlot = {
+  place: 1 | 2 | 3;
+  submissionId: string;
+  votes: number;
+};
+
 export type GalleryResponse = {
   entries: GalleryEntry[];
   myVote: string | null;
   votingOpen: boolean;
-  awards: Awards & { publicPrize: string[] };
+  awards: Awards & { publicPrize: string[]; podium?: PodiumSlot[] };
 };

@@ -61,7 +61,7 @@ export function useAutosave(
 
   /** Records a change. `before` replaces the "before constraint" snapshot. */
   const record = useCallback(
-    (doc: PixelDoc, opts?: { before?: Draft["before"]; layers?: Draft["layers"]; immediate?: boolean }) => {
+    (doc: PixelDoc, opts?: { before?: Draft["before"]; layers?: Draft["layers"]; snapshots?: PixelDoc[]; immediate?: boolean }) => {
       const prev = readLocalDraft(participantId);
       const next: LocalDraft = {
         doc,
@@ -69,6 +69,7 @@ export function useAutosave(
         updatedAt: Math.max(serverNow(), (prev?.updatedAt ?? 0) + 1),
         before: opts?.before !== undefined ? opts.before : (prev?.before ?? null),
         layers: opts?.layers !== undefined ? opts.layers : (prev?.layers ?? null),
+        snapshots: opts?.snapshots !== undefined ? opts.snapshots : prev?.snapshots,
         synced: false,
       };
       writeLocalDraft(participantId, next);
@@ -80,11 +81,38 @@ export function useAutosave(
   );
 
   // Send anything left from a previous visit; retry when back online and
-  // periodically while offline.
+  // flush on tab hide / pagehide so quick mobile app switches don't lose strokes.
   useEffect(() => {
     const initial = setTimeout(sync, 0);
     const onOnline = () => void sync();
+    const flushKeepalive = () => {
+      const local = readLocalDraft(participantId);
+      if (!local || local.synced) return;
+      const body = JSON.stringify({
+        doc: local.doc,
+        updatedAt: local.updatedAt,
+        before: local.before,
+        layers: local.layers ?? null,
+      });
+      // Browser keepalive cap is ~64 KB; fall back to normal sync if larger.
+      if (body.length < 60_000) {
+        void fetch("/api/draft", {
+          method: "PUT",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: { "Content-Type": "application/json" },
+          body,
+        }).catch(() => {});
+      } else {
+        void sync();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushKeepalive();
+    };
     window.addEventListener("online", onOnline);
+    window.addEventListener("pagehide", flushKeepalive);
+    document.addEventListener("visibilitychange", onVisibility);
     const id = setInterval(() => {
       const local = readLocalDraft(participantId);
       if (local && !local.synced) void sync();
@@ -92,6 +120,8 @@ export function useAutosave(
     return () => {
       clearTimeout(initial);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("pagehide", flushKeepalive);
+      document.removeEventListener("visibilitychange", onVisibility);
       clearInterval(id);
       if (timer.current) clearTimeout(timer.current);
     };

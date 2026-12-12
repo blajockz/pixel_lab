@@ -355,7 +355,7 @@ const submitSchema = z.strictObject({ title: z.string().max(200), doc: pixelDocS
 export async function submit(req: NextRequest, ip: string) {
   const { user, sessionId } = await requireParticipant(req);
   await enforce(LIMITS.submit, user.id, ip);
-  const { title, doc } = await readJson(req, submitSchema, 300_000);
+  const { title, doc } = await readJson(req, submitSchema, 500_000);
   const state = await liveState(true);
   assertNotPaused(state);
   if (!state.submissionsOpen) throw new HttpError(409, "Submissions are closed for now.");
@@ -518,18 +518,38 @@ export async function gallery(req: NextRequest, ip: string): Promise<GalleryResp
         },
       ];
     });
+  const visibleIds = new Set(entries.map((e) => e.id));
   const counts = new Map<string, number>();
-  for (const v of votes) counts.set(v.submission_id, (counts.get(v.submission_id) ?? 0) + 1);
+  for (const v of votes) {
+    if (visibleIds.has(v.submission_id)) counts.set(v.submission_id, (counts.get(v.submission_id) ?? 0) + 1);
+  }
   const max = Math.max(0, ...counts.values());
   const publicPrize = max > 0 ? [...counts.entries()].filter(([, n]) => n === max).map(([id]) => id) : [];
+
+  // Build top-3 podium ranking (only exposed when awards are revealed or for organizers/admins).
+  const ranked = [...counts.entries()]
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      const ea = entries.find((e) => e.id === a[0])?.number ?? 0;
+      const eb = entries.find((e) => e.id === b[0])?.number ?? 0;
+      return ea - eb;
+    })
+    .slice(0, 3)
+    .map(([submissionId, voteCount], idx) => ({
+      place: (idx + 1) as 1 | 2 | 3,
+      submissionId,
+      votes: voteCount,
+    }));
+
   const show = state.awards.revealed || !!team;
   return {
     entries,
     myVote: viewer ? (votes.find((v) => v.voter_id === viewer.user.id)?.submission_id ?? null) : null,
     votingOpen: state.votingOpen,
     awards: show
-      ? { ...state.awards, publicPrize }
-      : { bestPixelArt: null, mostCreative: null, revealed: false, publicPrize: [] },
+      ? { ...state.awards, publicPrize, podium: ranked }
+      : { bestPixelArt: null, mostCreative: null, revealed: false, publicPrize: [], podium: [] },
   };
 }
 

@@ -8,36 +8,11 @@ import splashArt from "@/public/brand/splash.webp";
 import sceneArt from "@/public/brand/scene.webp";
 import { N7gdLogo } from "./n7gd-logo";
 import { PixelIcon } from "./pixel-icon";
+import { SceneEffects } from "./scene-effects";
 
 const MIN_DURATION = 1500;
 /** The bar always completes after this long, even if a preload hangs. */
 const MAX_DURATION = 6000;
-
-/** Deterministic pixel accents placed in open sky/tree/lake areas of the 16:9 artwork. */
-const STARS = [
-  { left: "14%", top: "14%", size: 4, delay: "0s", dur: "2.8s" },
-  { left: "26%", top: "9%", size: 3, delay: "0.9s", dur: "3.4s" },
-  { left: "34%", top: "20%", size: 3, delay: "1.7s", dur: "2.6s" },
-  { left: "65%", top: "13%", size: 4, delay: "0.4s", dur: "3.1s" },
-  { left: "73%", top: "24%", size: 3, delay: "1.3s", dur: "2.9s" },
-  { left: "92%", top: "11%", size: 3, delay: "2.1s", dur: "3.3s" },
-  { left: "8%", top: "27%", size: 3, delay: "1.1s", dur: "2.7s" },
-];
-
-const PETALS = [
-  { left: "11%", top: "38%", delay: "0s", dur: "7.2s" },
-  { left: "18%", top: "46%", delay: "1.6s", dur: "8.4s" },
-  { left: "23%", top: "36%", delay: "3.2s", dur: "7.8s" },
-  { left: "14%", top: "55%", delay: "4.5s", dur: "6.9s" },
-  { left: "27%", top: "49%", delay: "2.4s", dur: "8.1s" },
-];
-
-const FIREFLIES = [
-  { left: "77%", top: "74%", delay: "0.2s", dur: "3.6s", color: "#ffd966" },
-  { left: "83%", top: "68%", delay: "1.4s", dur: "4.2s", color: "#ffd966" },
-  { left: "22%", top: "82%", delay: "0.8s", dur: "3.9s", color: "#5ceeff" },
-  { left: "69%", top: "84%", delay: "2.1s", dur: "4.4s", color: "#ff99e5" },
-];
 
 /**
  * First screen. The artwork is shown exactly as designed; its loading bar and
@@ -131,75 +106,7 @@ export function Splash() {
             className="select-none"
             draggable={false}
           />
-
-          {/* Subtle ambient glows (moon halo & warm cabin lantern) */}
-          <div
-            aria-hidden
-            className="splash-glow pointer-events-none absolute rounded-full"
-            style={{
-              right: "4%",
-              top: "2%",
-              width: "18%",
-              height: "30%",
-              background: "radial-gradient(circle, rgba(255,214,255,0.22) 0%, transparent 70%)",
-            }}
-          />
-          <div
-            aria-hidden
-            className="splash-glow pointer-events-none absolute rounded-full"
-            style={{
-              right: "7%",
-              bottom: "10%",
-              width: "16%",
-              height: "28%",
-              animationDelay: "1.6s",
-              background: "radial-gradient(circle, rgba(255,190,85,0.24) 0%, transparent 70%)",
-            }}
-          />
-
-          {/* Twinkling pixel stars, drifting sakura petals & warm fireflies */}
-          <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-            {STARS.map((s, i) => (
-              <span
-                key={`star-${i}`}
-                className="splash-star absolute bg-[#fff5ff]"
-                style={{
-                  left: s.left,
-                  top: s.top,
-                  width: s.size,
-                  height: s.size,
-                  animationDelay: s.delay,
-                  animationDuration: s.dur,
-                }}
-              />
-            ))}
-            {PETALS.map((p, i) => (
-              <span
-                key={`petal-${i}`}
-                className="splash-petal absolute h-[4px] w-[6px] bg-[#ff9ce3] shadow-[1px_1px_0_#c949a8]"
-                style={{
-                  left: p.left,
-                  top: p.top,
-                  animationDelay: p.delay,
-                  animationDuration: p.dur,
-                }}
-              />
-            ))}
-            {FIREFLIES.map((f, i) => (
-              <span
-                key={`fly-${i}`}
-                className="splash-firefly absolute h-[4px] w-[4px]"
-                style={{
-                  left: f.left,
-                  top: f.top,
-                  background: f.color,
-                  boxShadow: `0 0 8px ${f.color}`,
-                  animationDelay: f.delay,
-                  animationDuration: f.dur,
-                }}
-              />
-            ))}
-          </div>
+          <SceneEffects variant="splash" />
         </div>
 
         {/* Loading bar, drawn where the artwork's bar was. */}

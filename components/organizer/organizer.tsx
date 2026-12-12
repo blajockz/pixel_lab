@@ -407,7 +407,10 @@ export function Organizer() {
   return (
     // The guide editor fills exactly one screen (like the studio), so the canvas fits.
     <div className={`grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
-      <header className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2">
+      <header
+        className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2"
+        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+      >
         <N7gdLogo className="w-[64px]" />
         <Wordmark size="sm" />
         <span className="badge !bg-sun">Organizer</span>
@@ -423,6 +426,9 @@ export function Organizer() {
               <PixelIcon name={t.icon} size={14} /> {t.label}
             </button>
           ))}
+          <Link href="/projector" target="_blank" className="btn btn-sm btn-cyan" title="Open live room projector screen">
+            <PixelIcon name="clock" size={14} /> Live screen
+          </Link>
           <button
             type="button"
             className="btn btn-sm btn-ghost !px-2"

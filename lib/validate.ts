@@ -1,6 +1,7 @@
 // Input validation shared by the API routes (and reused for client-side hints).
 import type { CanvasSize, PixelDoc, RegistrationInput } from "./types";
 import { normalizePhone } from "./phone";
+import { parseTimelapse } from "./timelapse";
 
 const HEX = /^#[0-9a-f]{6}$/;
 
@@ -18,7 +19,13 @@ export function parsePixelDoc(value: unknown): PixelDoc | null {
   if (!Array.isArray(v.data) || v.data.length !== v.size * v.size) return null;
   const max = colors.length;
   for (const k of v.data) if (!Number.isInteger(k) || k < 0 || k > max) return null;
-  return { size: v.size, colors, data: v.data as number[] };
+  const doc: PixelDoc = { size: v.size, colors, data: v.data as number[] };
+  if (v.timelapse !== undefined && v.timelapse !== null) {
+    const timelapse = parseTimelapse(v.timelapse, v.size, max);
+    if (!timelapse) return null;
+    doc.timelapse = timelapse;
+  }
+  return doc;
 }
 
 export function cleanText(value: unknown, max: number): string {

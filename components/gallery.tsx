@@ -2,16 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ApiError, getGallery, getMe, getTeamRole, vote } from "@/lib/api";
 import { CATEGORIES, categoryName, constraintInfo } from "@/lib/catalog";
+import { downloadCollectorCard } from "@/lib/collector-card";
+import { shuffleForVoter } from "@/lib/gallery-order";
 import { useLiveState } from "@/lib/use-live";
 import type { CategoryId, GalleryEntry, GalleryResponse } from "@/lib/types";
 import { Artwork } from "./artwork";
 import { N7gdLogo } from "./n7gd-logo";
 import { PixelIcon } from "./pixel-icon";
+import { PodiumCeremony } from "./podium-ceremony";
 import { Wordmark } from "./scene-shell";
-import { Toast } from "./ui";
+import { TimelapsePlayer } from "./timelapse-player";
+import { Modal, Toast } from "./ui";
 
 const AWARD_LABELS = {
   bestPixelArt: "Best pixel art",
@@ -34,6 +38,7 @@ function Card({
   canVote,
   onVote,
   voting,
+  onInspect,
 }: {
   entry: GalleryEntry;
   gallery: GalleryResponse;
@@ -41,11 +46,13 @@ function Card({
   canVote: boolean;
   onVote: (id: string) => void;
   voting: boolean;
+  onInspect: (entry: GalleryEntry) => void;
 }) {
   const [showBefore, setShowBefore] = useState(false);
   const awards = gallery.awards.revealed ? awardsFor(entry.id, gallery) : [];
   const isMyVote = gallery.myVote === entry.id;
   const constraint = constraintInfo(entry.constraintId);
+  const hasTimelapse = !!entry.doc.timelapse && entry.doc.timelapse.length > 1;
 
   return (
     <article
@@ -64,12 +71,17 @@ function Card({
           ))}
         </div>
       )}
-      <div className="p-3 pb-0">
+      <button
+        type="button"
+        className="block p-3 pb-0 text-left focus-visible:outline-3 focus-visible:outline-cyan"
+        onClick={() => onInspect(entry)}
+        title={hasTimelapse ? "Open spotlight & stroke time-lapse replay" : "Open spotlight & collector card"}
+      >
         <Artwork
           doc={showBefore && entry.before ? entry.before : entry.doc}
           label={`${entry.title} by ${entry.pseudonym}${showBefore ? ", before the constraint" : ""}`}
         />
-      </div>
+      </button>
       <div className="flex flex-1 flex-col gap-2 p-3">
         <div>
           <h3 id={`art-${entry.id}`} className={`font-pixel font-bold leading-tight ${projector ? "text-2xl" : "text-lg"}`}>
@@ -89,6 +101,16 @@ function Card({
               onClick={() => setShowBefore((b) => !b)}
             >
               {showBefore ? "Show after" : "Show before"}
+            </button>
+          )}
+          {!projector && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => onInspect(entry)}
+              title={hasTimelapse ? "Watch stroke time-lapse or save Collector Card" : "Save N7GD Collector Card"}
+            >
+              <PixelIcon name={hasTimelapse ? "play" : "download"} size={13} /> {hasTimelapse ? "Replay" : "Card"}
             </button>
           )}
           {!projector && canVote && gallery.votingOpen && (
@@ -114,6 +136,7 @@ export function Gallery() {
   const live = useLiveState();
   const [organizer, setOrganizer] = useState(false);
   const [hasParticipant, setHasParticipant] = useState(false);
+  const [voterSeed, setVoterSeed] = useState("pixel-lab");
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [gallery, setGallery] = useState<GalleryResponse | null>(null);
   const [closed, setClosed] = useState(false);
@@ -121,12 +144,30 @@ export function Gallery() {
   const [projector, setProjector] = useState(false);
   const [voting, setVoting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [ceremonyOpen, setCeremonyOpen] = useState(false);
+  const [inspecting, setInspecting] = useState<GalleryEntry | null>(null);
+  const [hostShuffle, setHostShuffle] = useState(false);
 
   useEffect(() => {
     Promise.all([getTeamRole(), getMe().catch(() => null)]).then(([role, me]) => {
       const org = role !== null;
       setOrganizer(org);
       setHasParticipant(!!me);
+      if (me?.participant.id) {
+        setVoterSeed(me.participant.id);
+      } else {
+        try {
+          const existing = sessionStorage.getItem("pixellab:voter-seed");
+          if (existing) setVoterSeed(existing);
+          else {
+            const fresh = `guest-${Math.random().toString(36).slice(2, 10)}`;
+            sessionStorage.setItem("pixellab:voter-seed", fresh);
+            setVoterSeed(fresh);
+          }
+        } catch {
+          // Ignore sessionStorage failures in private browsing.
+        }
+      }
       if (!me && !org) router.replace("/access");
       else setAllowed(true);
     });
@@ -204,7 +245,17 @@ export function Gallery() {
     }
   }
 
-  const entries = gallery?.entries.filter((e) => filter === "all" || e.category === filter) ?? [];
+  // Fair voting order: automatically shuffle for voters while voting is open (deterministic per voter).
+  const isShuffled = !!gallery && (!organizer ? gallery.votingOpen && !gallery.awards.revealed : hostShuffle);
+  const entries = useMemo(() => {
+    const filtered = gallery?.entries.filter((e) => filter === "all" || e.category === filter) ?? [];
+    return isShuffled ? shuffleForVoter(filtered, voterSeed) : filtered;
+  }, [gallery, filter, isShuffled, voterSeed]);
+
+  const canLaunchCeremony =
+    !!gallery &&
+    gallery.entries.length > 0 &&
+    (gallery.awards.revealed || organizer);
   const open = organizer || live?.galleryOpen;
   const canVote = hasParticipant;
 
@@ -219,9 +270,19 @@ export function Gallery() {
         <h1 className="font-pixel ml-1 text-xl text-cyan">Gallery</h1>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {gallery?.votingOpen && <span className="badge !bg-magenta">Voting open</span>}
+          {canLaunchCeremony && (
+            <button type="button" className="btn btn-sm !bg-sun !text-ink" onClick={() => setCeremonyOpen(true)}>
+              <PixelIcon name="star" size={14} /> Podium Ceremony
+            </button>
+          )}
           <button type="button" className="btn btn-sm btn-ghost" aria-pressed={projector} onClick={toggleProjector}>
             <PixelIcon name="fit" size={14} /> {projector ? "Exit projector" : "Projector mode"}
           </button>
+          {organizer && (
+            <Link href="/projector" target="_blank" className="btn btn-sm btn-cyan">
+              <PixelIcon name="clock" size={14} /> Live screen
+            </Link>
+          )}
           {!organizer && (
             <Link href="/studio" className="btn btn-sm">
               <PixelIcon name="pencil" size={14} /> My canvas
@@ -265,8 +326,20 @@ export function Gallery() {
                   {c === "all" ? "All" : categoryName(c)}
                 </button>
               ))}
+              {organizer && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-pressed={hostShuffle}
+                  onClick={() => setHostShuffle((s) => !s)}
+                  title="Toggle randomized order vs gallery number order"
+                >
+                  {hostShuffle ? "Order: Shuffled" : "Order: #1 → #N"}
+                </button>
+              )}
               <span className="ml-auto text-sm text-lilac">
                 {entries.length} artwork{entries.length === 1 ? "" : "s"}
+                {isShuffled && !organizer ? " · fair random order" : ""}
                 {gallery.votingOpen && canVote && !projector ? " · one vote each, not for yourself" : ""}
               </span>
             </div>
@@ -290,6 +363,7 @@ export function Gallery() {
                     canVote={canVote}
                     onVote={onVote}
                     voting={voting}
+                    onInspect={setInspecting}
                   />
                 ))}
               </div>
@@ -297,6 +371,55 @@ export function Gallery() {
           </>
         )}
       </main>
+
+      <Modal
+        open={!!inspecting}
+        onClose={() => setInspecting(null)}
+        title={inspecting ? `#${inspecting.number} · ${inspecting.title}` : ""}
+        icon="gallery"
+      >
+        {inspecting && gallery && (
+          <div className="space-y-4">
+            <TimelapsePlayer
+              doc={inspecting.doc}
+              label={`${inspecting.title} by ${inspecting.pseudonym}`}
+              autoPlay={!!inspecting.doc.timelapse && inspecting.doc.timelapse.length > 1}
+              loop
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <div>
+                <p className="font-semibold">
+                  by {inspecting.pseudonym} · {categoryName(inspecting.category)}
+                </p>
+                {inspecting.constraintId && (
+                  <p className="text-xs text-muted">Constraint: {constraintInfo(inspecting.constraintId)?.name}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-cyan"
+                onClick={() => {
+                  void downloadCollectorCard({
+                    doc: inspecting.doc,
+                    title: inspecting.title,
+                    pseudonym: inspecting.pseudonym,
+                    category: inspecting.category,
+                    number: inspecting.number,
+                    constraintName: constraintInfo(inspecting.constraintId)?.name ?? null,
+                    awards: gallery.awards.revealed ? awardsFor(inspecting.id, gallery) : [],
+                  });
+                  setToast("Collector Card PNG downloaded!");
+                }}
+              >
+                <PixelIcon name="download" size={14} /> Collector Card
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {ceremonyOpen && gallery && <PodiumCeremony gallery={gallery} onClose={() => setCeremonyOpen(false)} />}
+
       <Toast message={toast} onDone={() => setToast(null)} />
     </div>
   );
