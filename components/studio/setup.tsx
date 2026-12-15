@@ -8,18 +8,18 @@ import type { CanvasSize, CategoryId, ParticipantView } from "@/lib/types";
 import { PixelIcon } from "../pixel-icon";
 
 function StepFrame({
-  step,
+  badge,
   title,
   children,
 }: {
-  step: number;
+  badge: string;
   title: string;
   children: React.ReactNode;
 }) {
   return (
     <section className="panel pop-in w-full max-w-2xl" aria-labelledby="step-title">
       <div className="panel-header">
-        <span className="badge !bg-cyan">Step {step}/2</span>
+        <span className="badge !bg-cyan">{badge}</span>
         <h2 id="step-title">{title}</h2>
       </div>
       <div className="p-5 sm:p-6">{children}</div>
@@ -30,9 +30,12 @@ function StepFrame({
 /** Step 1: public pseudonym (full names are never shown in the gallery). */
 export function PseudonymStep({
   participant,
+  competitionStarted = true,
   onDone,
 }: {
   participant: ParticipantView;
+  /** When false (warm-up / demo phase), categories stay hidden until admin starts the competition. */
+  competitionStarted?: boolean;
   onDone: (p: ParticipantView) => void;
 }) {
   const [value, setValue] = useState(participant.pseudonym ?? "");
@@ -55,10 +58,11 @@ export function PseudonymStep({
   }
 
   return (
-    <StepFrame step={1} title="Choose your player name">
+    <StepFrame badge={competitionStarted ? "Step 1/2" : "Welcome"} title="Choose your player name">
       <form onSubmit={submit} noValidate className="space-y-4">
         <p className="leading-relaxed">
           This pseudonym is shown in the gallery and during the vote. Your full name stays private.
+          {!competitionStarted ? " You will choose your competition category once the team starts the challenge." : ""}
         </p>
         <div>
           <label htmlFor="pseudo" className="label">
@@ -94,7 +98,7 @@ export function PseudonymStep({
             Session ID <span className="badge">{participant.sessionCode}</span>
           </span>
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? "Saving…" : "Next"}
+            {busy ? "Saving…" : competitionStarted ? "Next" : "Enter studio"}
           </button>
         </div>
       </form>
@@ -136,7 +140,7 @@ export function CategoryStep({
   }
 
   return (
-    <StepFrame step={2} title="Pick your challenge">
+    <StepFrame badge="Step 2/2" title="Pick your challenge">
       <form onSubmit={submit} noValidate className="space-y-5">
         <fieldset>
           <legend className="label">Category</legend>

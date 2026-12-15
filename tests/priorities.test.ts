@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { shuffleForVoter } from "@/lib/gallery-order";
+import { diffLatestDemoStroke, extractDemoColors, formatPositionsSummary } from "@/lib/demo-colors";
 import { emptyGrid, gridToDoc } from "@/lib/pixels";
 import {
   appendTimelapseSnapshot,
@@ -85,5 +86,42 @@ describe("Priority 5: stroke time-lapse RLE codec & validation", () => {
       snaps = appendTimelapseSnapshot(snaps, gridToDoc(g, 32));
     }
     assert.equal(snaps.length, MAX_TIMELAPSE_FRAMES);
+  });
+});
+
+describe("Animator demo colour & position extraction", () => {
+  it("extracts used colours with exact (x, y) coordinates, bounds, and summaries", () => {
+    const g = emptyGrid(32);
+    g[3 * 32 + 5] = "#ff4fd8";
+    g[3 * 32 + 6] = "#ff4fd8";
+    for (let x = 10; x <= 14; x++) g[8 * 32 + x] = "#3ee8ff";
+
+    const doc = gridToDoc(g, 32);
+    const list = extractDemoColors(doc);
+    assert.equal(list.length, 2);
+    // Sorted by count descending (#3ee8ff has 5 px, #ff4fd8 has 2 px)
+    assert.equal(list[0].hex, "#3ee8ff");
+    assert.equal(list[0].count, 5);
+    assert.equal(list[0].summary, "x:10–14 y:8");
+    assert.equal(list[1].hex, "#ff4fd8");
+    assert.deepEqual(list[1].positions, [[5, 3], [6, 3]]);
+    assert.equal(list[1].summary, "(5,3) (6,3)");
+    assert.equal(formatPositionsSummary([]), "—");
+  });
+
+  it("detects the animator's latest painted colour and pixel positions", () => {
+    const g1 = emptyGrid(32);
+    g1[4 * 32 + 4] = "#8b5cff";
+    const g2 = g1.slice();
+    g2[10 * 32 + 12] = "#ffd93d";
+    g2[10 * 32 + 13] = "#ffd93d";
+
+    const diff = diffLatestDemoStroke(gridToDoc(g1, 32), gridToDoc(g2, 32));
+    assert.ok(diff);
+    assert.equal(diff.hex, "#ffd93d");
+    assert.deepEqual(diff.positions, [[12, 10], [13, 10]]);
+    assert.equal(diff.summary, "(12,10) (13,10)");
+    // Identical frames produce null diff
+    assert.equal(diffLatestDemoStroke(gridToDoc(g2, 32), gridToDoc(g2, 32)), null);
   });
 });

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { getMe, serverNow, type Me } from "@/lib/api";
 import { emptyDoc } from "@/lib/pixels";
+import { useLiveState } from "@/lib/use-live";
 import { SceneShell } from "../scene-shell";
 import { readLocalDraft, writeLocalDraft } from "./local-draft";
 import { CategoryStep, PseudonymStep } from "./setup";
@@ -12,9 +13,14 @@ import { Workshop } from "./workshop";
 /**
  * Participant area. Requires a session opened with a registered phone number:
  * otherwise sends the visitor back to the check-in page.
+ *
+ * Categories stay hidden before the administrator starts the competition:
+ * during warm-up / demo, participants enter the studio right after choosing
+ * their pseudonym, and categories appear automatically once the competition starts.
  */
 export function Studio() {
   const router = useRouter();
+  const live = useLiveState();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [editingName, setEditingName] = useState(false);
 
@@ -27,7 +33,7 @@ export function Studio() {
     );
   }, [toAccess]);
 
-  if (!me) {
+  if (!me || !live) {
     return (
       <div className="grid min-h-dvh place-items-center grid-bg">
         <p className="font-pixel blink text-xl text-lilac">Loading…</p>
@@ -36,12 +42,14 @@ export function Studio() {
   }
 
   const { participant } = me;
+  const competitionStarted = live.challenge.status !== "not-started";
 
   if (!participant.pseudonym || editingName) {
     return (
       <SceneShell tagline="Set up your player">
         <PseudonymStep
           participant={participant}
+          competitionStarted={competitionStarted}
           onDone={(p) => {
             setEditingName(false);
             setMe({ ...me, participant: p });
@@ -51,7 +59,8 @@ export function Studio() {
     );
   }
 
-  if (!participant.category) {
+  // Only ask for a category during setup once the competition has started.
+  if (competitionStarted && !participant.category) {
     return (
       <SceneShell tagline="Set up your player">
         <CategoryStep

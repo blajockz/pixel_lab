@@ -18,11 +18,12 @@ import {
   safeFilename,
 } from "@/lib/pixels";
 import { rulesFor } from "@/lib/rules";
+import { diffLatestDemoStroke, type DemoLatestStroke } from "@/lib/demo-colors";
 import { appendTimelapseSnapshot } from "@/lib/timelapse";
 import { remainingMs, useLiveState, useNow } from "@/lib/use-live";
 import { downloadCollectorCard } from "@/lib/collector-card";
-import type { CanvasSize, Draft, PixelDoc } from "@/lib/types";
-import { Artwork } from "../artwork";
+import { KITS } from "@/lib/editor/kits";
+import type { CanvasSize, CategoryId, Draft, PixelDoc } from "@/lib/types";
 import { Editor } from "../editor/editor";
 import { blankLayer, docStateFrom, resizedState, storedLayers, useDocument } from "../editor/use-document";
 import { N7gdLogo } from "../n7gd-logo";
@@ -30,7 +31,9 @@ import { PixelIcon } from "../pixel-icon";
 import { Wordmark } from "../scene-shell";
 import { ChallengeTimer, Modal, Toast } from "../ui";
 import { CanvasSizeDialog } from "./canvas-size-dialog";
+import { CompetitionCategoryModal } from "./category-picker-modal";
 import { CategoryTabs } from "./category-tabs";
+import { DemoColorInspector, DemoLiveBanner } from "./demo-color-guide";
 import { clearLocalDraft, forgetSyncedLocalDraft, readLocalDraft, writeLocalDraft } from "./local-draft";
 import { SubmitDialog } from "./submit-dialog";
 import { STATUS_LABEL, useAutosave, type SaveStatus } from "./use-autosave";
@@ -82,8 +85,12 @@ const STATUS_STYLE: Record<SaveStatus, string> = {
 export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () => void }) {
   const router = useRouter();
   const participant = me.participant;
-  // The category can be changed from the studio (each brings its own kit).
-  const [category, setCategory] = useState(participant.category ?? "objects");
+  // Category stays null during warm-up/demo and is selected automatically once the competition starts.
+  const [category, setCategory] = useState<CategoryId | null>(participant.category);
+  const [categoryPromptDismissed, setCategoryPromptDismissed] = useState(false);
+  const [categoryPromptOpen, setCategoryPromptOpen] = useState(false);
+  const [wasCompetitionStarted, setWasCompetitionStarted] = useState(false);
+  const [demoInspectorOpen, setDemoInspectorOpen] = useState(false);
   const [initial] = useState(() => pickInitial(me));
   const [initialState] = useState(() => docStateFrom(initial.doc.size, docToGrid(initial.doc), initial.layers));
   const doc = useDocument(initialState);
@@ -143,6 +150,9 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         if (!m) {
           onUnauthorized();
           return;
+        }
+        if (m.participant.category !== undefined) {
+          setCategory((cur) => (m.participant.category !== cur ? m.participant.category : cur));
         }
         if (m.draftClearedAt > lastClearedAt.current) {
           lastClearedAt.current = m.draftClearedAt;
@@ -212,7 +222,17 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const activeSecondary = restricted && !restricted.includes(secondary) ? restricted[Math.min(1, restricted.length - 1)] : secondary;
   const compliance = rules.compliance(grid);
 
-  // ---------------------------------------------------------- guide
+  // ---------------------------------------------------------- guide & competition gating
+  const competitionStarted = !!live && live.challenge.status !== "not-started";
+  if (competitionStarted !== wasCompetitionStarted) {
+    setWasCompetitionStarted(competitionStarted);
+    if (competitionStarted && !category) {
+      setCategoryPromptDismissed(false);
+    }
+  }
+  const activeCategory: CategoryId | null = competitionStarted ? category : null;
+  const showCategoryModal = categoryPromptOpen || (competitionStarted && !category && !categoryPromptDismissed);
+
   const g = live?.guide;
   const guideActive = !!g?.active;
   if (guideActive !== wasGuideActive) {
@@ -220,6 +240,21 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
     if (!guideActive && pausedGuide) setPausedGuide(null);
   }
   const guideDoc = pausedGuide ?? g?.doc ?? null;
+
+  // Detect the animator's latest drawn colour & pixel positions during a live demo.
+  const [prevGuideDoc, setPrevGuideDoc] = useState<PixelDoc | null>(null);
+  const [latestDemoStroke, setLatestDemoStroke] = useState<DemoLatestStroke | null>(null);
+  const liveGuideDoc = g?.active ? (g.doc ?? null) : null;
+  if (liveGuideDoc !== prevGuideDoc) {
+    setPrevGuideDoc(liveGuideDoc);
+    if (!liveGuideDoc) {
+      setLatestDemoStroke(null);
+    } else if (prevGuideDoc) {
+      const diff = diffLatestDemoStroke(prevGuideDoc, liveGuideDoc);
+      if (diff) setLatestDemoStroke(diff);
+    }
+  }
+
   const guideLayer = useMemo(
     () =>
       g?.active && guideVisible && guideDoc
@@ -230,6 +265,16 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   // Reference image on the left: during the challenge, and whenever the
   // speaker's demo is live (so it can be hidden or paused).
   const showReference = live?.challenge.status === "running" || !!g?.active;
+
+  function pickDemoColor(hex: string) {
+    const blocked = rules.check(hex, grid);
+    if (blocked) {
+      setToast(blocked);
+      return;
+    }
+    setPrimary(hex);
+    setToast(`Selected ${hex.toUpperCase()} from animator's demo.`);
+  }
 
   // ---------------------------------------------------------- actions
   /** New blank canvas at the chosen size (one undoable step). */
@@ -284,13 +329,29 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           <span className="badge hidden shrink-0 !bg-night-3 !text-cream sm:inline-flex" title="Session ID">
             {participant.sessionCode}
           </span>
-          <CategoryTabs
-            value={category}
-            onChange={setCategory}
-            onMessage={setToast}
-            submitted={!!submission}
-            enabled={live?.categories}
-          />
+          {competitionStarted ? (
+            category ? (
+              <CategoryTabs
+                value={category}
+                onChange={setCategory}
+                onMessage={setToast}
+                submitted={!!submission}
+                enabled={live?.categories}
+              />
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm shrink-0 !min-h-8 !bg-sun !text-ink"
+                onClick={() => setCategoryPromptOpen(true)}
+              >
+                <PixelIcon name="star" size={13} /> Choose category
+              </button>
+            )
+          ) : (
+            <span className="badge shrink-0 !bg-night-3 !text-cyan" title="Categories unlock automatically when the competition starts">
+              Demo &amp; warm-up
+            </span>
+          )}
           <button
             type="button"
             className="badge shrink-0 cursor-pointer !bg-cyan hover:-translate-y-px"
@@ -315,6 +376,11 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
             type="button"
             className="btn btn-sm btn-magenta"
             onClick={() => {
+              if (!category && (competitionStarted || live?.submissionsOpen)) {
+                setCategoryPromptOpen(true);
+                setToast("Choose your category first before submitting.");
+                return;
+              }
               setSubmitSnapshots([...snapshotsRef.current]);
               setSubmitOpen(true);
             }}
@@ -384,23 +450,37 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           forceSymmetry={rules.forceMirror}
           guide={guideLayer}
           onMessage={setToast}
-          category={category}
+          category={activeCategory}
           notice={
-            info && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-[3px] border-ink bg-magenta px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820]">
-                <PixelIcon name="bolt" size={20} />
-                <div className="min-w-0 flex-1">
-                  <p className="font-pixel font-bold">Constraint: {info.name}</p>
-                  <p className="text-sm">{info.instruction}</p>
-                  {compliance && <p className="mt-0.5 text-sm font-semibold">⚠ {compliance}</p>}
-                </div>
-                {rules.fix && (
-                  <button type="button" className="btn btn-sm" onClick={applyFix}>
-                    {rules.fix.label}
-                  </button>
+            g?.active || info ? (
+              <div className="space-y-1.5">
+                {g?.active && (
+                  <DemoLiveBanner
+                    doc={guideDoc}
+                    latest={latestDemoStroke}
+                    guideVisible={guideVisible}
+                    onToggleGuide={() => setGuideVisible((v) => !v)}
+                    onPickColor={pickDemoColor}
+                    onOpenInspector={() => setDemoInspectorOpen(true)}
+                  />
+                )}
+                {info && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-[3px] border-ink bg-magenta px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820]">
+                    <PixelIcon name="bolt" size={20} />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-pixel font-bold">Constraint: {info.name}</p>
+                      <p className="text-sm">{info.instruction}</p>
+                      {compliance && <p className="mt-0.5 text-sm font-semibold">⚠ {compliance}</p>}
+                    </div>
+                    {rules.fix && (
+                      <button type="button" className="btn btn-sm" onClick={applyFix}>
+                        {rules.fix.label}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-            )
+            ) : null
           }
           colorExtras={
             <>
@@ -435,14 +515,20 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
             showReference ? (
               <div className="space-y-2">
                 {guideDoc ? (
-                  <Artwork doc={guideDoc} label="The speaker's demo drawing" className="mx-auto w-full max-w-[13rem]" />
+                  <DemoColorInspector
+                    doc={guideDoc}
+                    latest={latestDemoStroke}
+                    onPickColor={pickDemoColor}
+                    compact
+                    surface="dark"
+                  />
                 ) : (
                   <p className="border-2 border-dashed border-night-3 p-3 text-center text-xs text-lilac">
-                    The speaker hasn&apos;t shared a demo yet.
+                    The animator hasn&apos;t shared a demo yet.
                   </p>
                 )}
                 <p className="text-[0.7rem] text-lilac">
-                  Speaker&apos;s demo{g?.active ? ", also shown faintly on your canvas (you can't edit it)" : ""}.
+                  Animator&apos;s demo{g?.active ? " — tap any colour or pixel to see its code & position and use it" : ""}.
                 </p>
                 {g?.active && (
                   <div className="grid grid-cols-2 gap-1.5">
@@ -493,7 +579,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
                     doc: gridToDoc(grid, size),
                     title: submission?.title ?? "My Pixel Art",
                     pseudonym: participant.pseudonym ?? "Artist",
-                    category,
+                    category: activeCategory,
                     number: submission?.number ?? null,
                     constraintName: info?.name ?? null,
                   });
@@ -543,7 +629,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       <SubmitDialog
         open={submitOpen}
         onClose={() => setSubmitOpen(false)}
-        participant={{ ...participant, category }}
+        participant={{ ...participant, category: activeCategory }}
         grid={grid}
         size={size}
         snapshots={submitSnapshots}
@@ -584,6 +670,45 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         onStartFresh={startFresh}
         onResize={resizeTo}
       />
+
+      <CompetitionCategoryModal
+        open={showCategoryModal}
+        onClose={() => {
+          setCategoryPromptOpen(false);
+          setCategoryPromptDismissed(true);
+        }}
+        enabled={live?.categories}
+        hasWarmupWork={!isEmptyGrid(grid)}
+        onPicked={(picked, wantFresh) => {
+          setCategory(picked);
+          setCategoryPromptOpen(false);
+          setCategoryPromptDismissed(true);
+          if (wantFresh) {
+            doc.commit({ size, layers: [blankLayer(size, "Layer 1")], active: 0, selection: null });
+          }
+          setToast(`Category: ${KITS[picked].title.replace(" kit", "")} unlocked! Good luck!`);
+        }}
+      />
+
+      <Modal
+        open={demoInspectorOpen && !!guideDoc}
+        onClose={() => setDemoInspectorOpen(false)}
+        title="Animator demo · Colours & positions"
+        icon="picker"
+        tone="cyan"
+        wide
+      >
+        {guideDoc && (
+          <DemoColorInspector
+            doc={guideDoc}
+            latest={latestDemoStroke}
+            onPickColor={(hex) => {
+              pickDemoColor(hex);
+            }}
+            surface="light"
+          />
+        )}
+      </Modal>
 
       <Toast message={toast} onDone={() => setToast(null)} />
     </div>

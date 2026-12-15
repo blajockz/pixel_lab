@@ -60,7 +60,7 @@ export function PreviewPanel({
   const style = (s: number) => ({ width: size * s, height: size * s, background: BACKGROUNDS[bg] || undefined });
 
   return (
-    <Panel title={hasRef ? "Preview & reference" : "Preview"} icon="eye" openWhen="(min-height: 860px)">
+    <Panel title={hasRef ? "Preview & reference" : "Preview"} icon="eye" openWhen={hasRef ? undefined : "(min-height: 860px)"}>
       {tabs.length > 1 && (
         <div className="mb-2">
           <Segmented label="Show" value={showing} onChange={setTab} options={tabs} />
