@@ -7,7 +7,7 @@ import { randomInt } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import type { Me } from "@/lib/api-types";
-import { normalizePhone } from "@/lib/phone";
+import { normalizePhone, PHONE_ERROR } from "@/lib/phone";
 import { docToGrid, dominantHue, usedColors } from "@/lib/pixels";
 import { rulesFor } from "@/lib/rules";
 import type { CategoryId, Draft, GalleryResponse, ParticipantView, PixelDoc, StoredLayer } from "@/lib/types";
@@ -117,7 +117,7 @@ export async function access(req: NextRequest, ip: string) {
   await enforce(LIMITS.checkInIp, ip, ip, tooMany);
   const { phone } = await readJson(req, accessSchema);
   const normalized = normalizePhone(phone);
-  if (!normalized) throw new HttpError(400, "Enter a valid phone number, e.g. 06 12 34 56 78.");
+  if (!normalized) throw new HttpError(400, PHONE_ERROR);
 
   const state = await liveState();
   assertNotPaused(state);

@@ -16,7 +16,7 @@ import {
   type AdminSnapshot,
 } from "@/lib/api";
 import { CATEGORIES, categoryName } from "@/lib/catalog";
-import { formatPhone } from "@/lib/phone";
+import { formatPhone, sanitizePhoneInput } from "@/lib/phone";
 import { ACADEMIC_YEARS, type FieldErrors } from "@/lib/validate";
 import type { CategoryId } from "@/lib/types";
 import { Artwork } from "../artwork";
@@ -97,7 +97,7 @@ function RegistrationForm({
       ? EMPTY
       : {
           fullName: editing.fullName,
-          phone: formatPhone(editing.phone),
+          phone: sanitizePhoneInput(editing.phone),
           field: editing.field,
           academicYear: editing.academicYear,
           affiliation: editing.affiliation,
@@ -149,7 +149,18 @@ function RegistrationForm({
         <label htmlFor="adm-phone" className="label">
           Phone number
         </label>
-        <input id="adm-phone" className="input font-mono" type="tel" value={values.phone} onChange={(e) => set("phone", e.target.value)} {...aria("phone")} />
+        <input
+          id="adm-phone"
+          className="input font-mono"
+          type="tel"
+          inputMode="numeric"
+          maxLength={10}
+          pattern="0[67][0-9]{8}"
+          placeholder="0612345678"
+          value={values.phone}
+          onChange={(e) => set("phone", sanitizePhoneInput(e.target.value))}
+          {...aria("phone")}
+        />
         {err("phone")}
       </div>
       <div>

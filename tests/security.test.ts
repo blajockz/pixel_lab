@@ -191,8 +191,11 @@ test("phone & validate: reject degenerate phone inputs and strip BiDi/zero-width
   assert.equal(normalizePhone("06+12345678"), null);
   assert.equal(normalizePhone("+212+612345678"), null);
   assert.equal(normalizePhone("00012345678"), null);
+  assert.equal(normalizePhone("0512345678"), null);
+  assert.equal(normalizePhone("06123456789"), null);
+  assert.equal(normalizePhone("+33 6 12 34 56 78"), null);
   assert.equal(normalizePhone("06 12 34 56 78"), "0612345678");
-  assert.equal(normalizePhone("+33 6 12 34 56 78"), "+33612345678");
+  assert.equal(normalizePhone("0712345678"), "0712345678");
 
   assert.equal(cleanText("Alice\u0000 \u202EBob\u200B", 40), "Alice Bob");
   assert.equal(cleanText("A\u200b\ufeffB", 40), "AB");

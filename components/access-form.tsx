@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, access, getMe, signOut, type Me } from "@/lib/api";
-import { normalizePhone } from "@/lib/phone";
+import { normalizePhone, PHONE_ERROR, sanitizePhoneInput } from "@/lib/phone";
 import { useLiveState } from "@/lib/use-live";
 import { PixelIcon } from "./pixel-icon";
 
@@ -37,7 +37,7 @@ export function AccessForm() {
     setError(null);
     setNotRegistered(false);
     if (!normalizePhone(phone)) {
-      setError("Enter a valid phone number, e.g. 06 12 34 56 78.");
+      setError(PHONE_ERROR);
       return;
     }
     setBusy(true);
@@ -110,11 +110,13 @@ export function AccessForm() {
               id={inputId}
               className="input font-mono tracking-wider"
               type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="06 12 34 56 78"
+              inputMode="numeric"
+              autoComplete="tel-national"
+              maxLength={10}
+              pattern="0[67][0-9]{8}"
+              placeholder="0612345678"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
               aria-invalid={!!error}
               aria-describedby={error ? errorId : undefined}
               disabled={me === undefined}

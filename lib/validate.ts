@@ -1,6 +1,6 @@
 // Input validation shared by the API routes (and reused for client-side hints).
 import type { CanvasSize, PixelDoc, RegistrationInput } from "./types";
-import { normalizePhone } from "./phone";
+import { normalizePhone, PHONE_ERROR } from "./phone";
 import { parseTimelapse } from "./timelapse";
 
 const HEX = /^#[0-9a-f]{6}$/;
@@ -63,7 +63,7 @@ export function parseRegistration(body: unknown): { value?: RegistrationInput; e
   const school = cleanText(b.school, 120);
 
   if (fullName.length < 3 || !fullName.includes(" ")) errors.fullName = "Enter your first and last name.";
-  if (!phone) errors.phone = "Enter a valid phone number, e.g. 06 12 34 56 78.";
+  if (!phone) errors.phone = PHONE_ERROR;
   if (field.length < 2) errors.field = "Enter your field of study.";
   if (!ACADEMIC_YEARS.includes(academicYear)) errors.academicYear = "Choose your academic year.";
   if (!affiliation) errors.affiliation = "Choose Intern or Extern.";
