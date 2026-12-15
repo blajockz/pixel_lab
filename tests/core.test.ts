@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizePhone, formatPhone, maskPhone } from "@/lib/phone";
+import { normalizePhone, formatPhone, maskPhone, sanitizePhoneInput } from "@/lib/phone";
 import { isCanvasSize, parsePixelDoc, cleanText, parseRegistration, ACADEMIC_YEARS } from "@/lib/validate";
 import {
   emptyGrid,
@@ -37,28 +37,28 @@ import {
 import { rulesFor } from "@/lib/rules";
 import { remainingMs, formatClock } from "@/lib/use-live";
 
-test("phone: normalizes Moroccan and international formats", () => {
+test("phone: accepts only 10-digit numbers starting with 06 or 07", () => {
+  assert.equal(normalizePhone("0612345678"), "0612345678");
   assert.equal(normalizePhone("06 12 34 56 78"), "0612345678");
-  assert.equal(normalizePhone("+212 6 12 34 56 78"), "0612345678");
-  assert.equal(normalizePhone("+212 6-12-34-56-78"), "0612345678");
-  assert.equal(normalizePhone("00212612345678"), "0612345678");
-  assert.equal(normalizePhone("+212 06 12 34 56 78"), "0612345678");
-  assert.equal(normalizePhone("00212 06 12 34 56 78"), "0612345678");
   assert.equal(normalizePhone("07.11.22.33.44"), "0711223344");
-  assert.equal(normalizePhone("+33 6 12 34 56 78"), "+33612345678");
-  assert.equal(normalizePhone("0033612345678"), "+33612345678");
+  assert.equal(normalizePhone("07-99-88-77-66"), "0799887766");
+  assert.equal(sanitizePhoneInput("06 12-34a56 78999"), "0612345678");
 });
 
-test("phone: rejects invalid inputs and formats/masks canonical numbers", () => {
+test("phone: rejects non-06/07, wrong length, or international prefixes", () => {
   assert.equal(normalizePhone(""), null);
   assert.equal(normalizePhone("   "), null);
   assert.equal(normalizePhone("061234567a"), null);
-  assert.equal(normalizePhone("12345"), null);
-  assert.equal(normalizePhone("+1234567"), null);
-  assert.equal(normalizePhone("+1234567890123456"), null);
+  assert.equal(normalizePhone("061234567"), null); // 9 digits
+  assert.equal(normalizePhone("06123456789"), null); // 11 digits
+  assert.equal(normalizePhone("0512345678"), null); // starts with 05
+  assert.equal(normalizePhone("0812345678"), null); // starts with 08
+  assert.equal(normalizePhone("1612345678"), null); // doesn't start with 06/07
+  assert.equal(normalizePhone("+212 6 12 34 56 78"), null);
+  assert.equal(normalizePhone("00212612345678"), null);
+  assert.equal(normalizePhone("+33 6 12 34 56 78"), null);
 
   assert.equal(formatPhone("0612345678"), "06 12 34 56 78");
-  assert.equal(formatPhone("+33612345678"), "+33612345678");
   assert.equal(maskPhone("0612345678"), "••••••5678");
   assert.equal(maskPhone("123"), "••••");
 });
@@ -87,7 +87,7 @@ test("validate: canvas size, cleanText, parsePixelDoc, parseRegistration", () =>
 
   const intern = parseRegistration({
     fullName: "Ayoub Test",
-    phone: "+212 06 12 34 56 78",
+    phone: "06 12 34 56 78",
     field: "Computer Science",
     academicYear: ACADEMIC_YEARS[0],
     affiliation: "intern",

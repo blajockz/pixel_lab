@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, register } from "@/lib/api";
 import { useLiveState } from "@/lib/use-live";
+import { sanitizePhoneInput } from "@/lib/phone";
 import { ACADEMIC_YEARS, parseRegistration, type FieldErrors } from "@/lib/validate";
 import { PixelIcon } from "./pixel-icon";
 
@@ -156,11 +157,13 @@ export function RegisterForm() {
             id="reg-phone"
             className="input font-mono tracking-wider"
             type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            placeholder="06 12 34 56 78"
+            inputMode="numeric"
+            autoComplete="tel-national"
+            maxLength={10}
+            pattern="0[67][0-9]{8}"
+            placeholder="0612345678"
             value={values.phone}
-            onChange={(e) => set("phone", e.target.value)}
+            onChange={(e) => set("phone", sanitizePhoneInput(e.target.value))}
             {...aria("phone")}
           />
           {err("phone")}

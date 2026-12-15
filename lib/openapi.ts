@@ -219,7 +219,7 @@ export function buildOpenApiSpec(serverUrl = "") {
           required: ["fullName", "phone", "field", "academicYear", "affiliation"],
           properties: {
             fullName: { type: "string", minLength: 3, maxLength: 80, example: "Amina Bennani" },
-            phone: { type: "string", maxLength: 40, example: "06 12 34 56 78" },
+            phone: { type: "string", pattern: "^0[67]\\d{8}$", minLength: 10, maxLength: 10, example: "0612345678", description: "10-digit phone number starting with 06 or 07." },
             field: { type: "string", minLength: 2, maxLength: 80, example: "Computer Science" },
             academicYear: { type: "string", enum: ACADEMIC_YEARS, example: "2nd year" },
             affiliation: { type: "string", enum: ["intern", "extern"], example: "intern" },
@@ -373,7 +373,7 @@ export function buildOpenApiSpec(serverUrl = "") {
             content: jsonContent({
               type: "object",
               required: ["phone"],
-              properties: { phone: { type: "string", example: "06 12 34 56 78" } },
+              properties: { phone: { type: "string", pattern: "^0[67]\\d{8}$", minLength: 10, maxLength: 10, example: "0612345678" } },
             }),
           },
           responses: {
