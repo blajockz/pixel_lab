@@ -71,6 +71,15 @@ function tooMany(retryAfter: number, api: boolean) {
 }
 
 const API_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+// Pages are only read: the app has no Server Actions, so anything else is a probe.
+const PAGE_METHODS = new Set(["GET", "HEAD"]);
+const MAX_URL_LENGTH = 2048;
+// What vulnerability scanners look for (secrets, source, other stacks): answered
+// with a bare 404 before any rendering or database work.
+const PROBE_RE =
+  /(^|\/)\.(?!well-known\/)|\.(php\d?|aspx?|jsp|cgi|pl|env|ini|sql|bak|old|orig|swp|log|ya?ml|toml|lock|map|ts|tsx|py|sh|conf|config|git|svn|ds_store)$|^\/(wp-|wordpress|phpmyadmin|pma|cgi-bin|vendor|node_modules|server-status|actuator|xmlrpc|owa|boaform|hnap1|solr|jenkins|console|telescope|debug|_profiler)/i;
+// Developer-only pages: invisible online unless a team member is signed in.
+const DEV_ONLY = ["/docs"];
 const MAX_API_BODY = 30_000_000; // backup restore; each route has its own lower cap
 
 function securityHeaders(res: NextResponse, req: NextRequest) {
@@ -92,6 +101,8 @@ function securityHeaders(res: NextResponse, req: NextRequest) {
     "frame-ancestors 'none'",
     "frame-src 'none'",
     "worker-src 'self' blob:",
+    // No inline event handlers (onclick=…): React never uses them, injected HTML would.
+    "script-src-attr 'none'",
     "manifest-src 'self'",
     ...(https ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
@@ -105,8 +116,15 @@ function securityHeaders(res: NextResponse, req: NextRequest) {
   h.set("Cross-Origin-Resource-Policy", "same-origin");
   h.set("X-DNS-Prefetch-Control", "off");
   h.set("X-Permitted-Cross-Domain-Policies", "none");
+  h.set("Origin-Agent-Cluster", "?1");
+  // The legacy XSS auditor did more harm than good; the CSP replaces it.
+  h.set("X-XSS-Protection", "0");
   if (https) h.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
   return res;
+}
+
+function notFound() {
+  return new NextResponse("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 export function proxy(req: NextRequest) {
@@ -126,6 +144,21 @@ export function proxy(req: NextRequest) {
     }
     sweep(now);
     if (wait) return securityHeaders(tooMany(wait, api), req);
+  }
+
+  const path = req.nextUrl.pathname;
+  if (req.url.length > MAX_URL_LENGTH) return securityHeaders(new NextResponse(null, { status: 414 }), req);
+  if (PROBE_RE.test(path)) return securityHeaders(notFound(), req);
+  if (!api && !PAGE_METHODS.has(req.method)) {
+    return securityHeaders(new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } }), req);
+  }
+  if (
+    process.env.NODE_ENV !== "development" &&
+    DEV_ONLY.some((p) => path === p || path.startsWith(p + "/")) &&
+    !req.cookies.get("__Host-pl_team") &&
+    !req.cookies.get("pl_team")
+  ) {
+    return securityHeaders(notFound(), req);
   }
 
   if (api) {

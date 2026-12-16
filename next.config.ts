@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   /* config options here */
   // No "X-Powered-By: Next.js" header (less fingerprinting).
   poweredByHeader: false,
+  // Never ship source maps: the browser only gets minified bundles, and the
+  // server code, secrets and database access never leave the server.
+  productionBrowserSourceMaps: false,
   // Build assets skip proxy.ts (which sets the other security headers).
   redirects() {
     return [

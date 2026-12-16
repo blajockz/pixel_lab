@@ -45,7 +45,14 @@ browser ──fetch──▶ proxy.ts ──▶ app/api/*/route.ts ──▶ lib
 - **Submission**: `POST /api/submission` stores the final version (separate from the autosave), keeps the before/after pair, assigns a stable gallery number and renders a PNG (32×32 → 512×512) into the private Storage bucket `artworks`. Restores re-render the PNGs; orphan files are cleaned up.
 - **Database**: migrations in [`supabase/migrations`](supabase/migrations). `npx supabase db push --remote` applies them to the linked project.
 
-Team PINs (stored as bcrypt hashes): host `945610`, administrator `561789`. The administrator can change the host PIN (and "reset all" restores `945610`); to change the administrator PIN, call `public.set_team_pin('admin', '<new pin>')` in the SQL editor.
+Team PINs are stored as bcrypt hashes. The migrations ship **factory PINs** (host `945610`, administrator `561789`) for local development and the tests. They are public (they are in this repository), so **online (on Vercel) the server refuses them**: before the first deployment, set real PINs in the Supabase SQL editor:
+
+```sql
+select public.set_team_pin('admin', '<8 to 12 digits>');
+select public.set_team_pin('host',  '<6 to 12 digits>');
+```
+
+Afterwards `/admin → Settings` changes either PIN (host 6–12 digits, administrator 8–12; factory, repeated or consecutive digits are refused). "Reset all" puts the factory host PIN back, so set a new host PIN after it. To refuse factory PINs on another host as well, set `REFUSE_FACTORY_PINS=1`.
 
 ### Environment
 
@@ -61,8 +68,19 @@ Copy [`.env.example`](.env.example) to `.env`. `SUPABASE_SECRET_KEY` is server-o
 - **Requests**: strict JSON schemas (unknown fields refused), `Content-Type: application/json` required, body size caps, same-origin check on every state-changing request (CSRF), generic errors (no internals), `Cache-Control: no-store` on the API.
 - **Rate limiting** ([`lib/server/security.ts`](lib/server/security.ts), [`proxy.ts`](proxy.ts)): per session (profile, autosave, submission, vote, gallery, team actions), per IP (registration, check-in) and on failures only (wrong PINs: 6 per IP per 15 min, 40 per hour overall; unknown phone numbers). Limits live in Postgres, so they hold across instances. A session that keeps going over its limits is paused for 15 minutes; an IP that keeps abusing IP-scoped endpoints is banned for 15 minutes. Everyone at the venue shares one public IP, so a noisy participant never gets the room banned. A honeypot field catches naive registration bots. `/admin → Security` bans a participant **by username**: their account is blocked (signed out, check-in refused) and the network they checked in from is banned too, unless other participants use it (the venue Wi-Fi is one shared address) or it is the administrator's own. Bans and security events show participant names instead of raw IP addresses.
 - **Client IP**: Next.js keeps a client-sent `X-Forwarded-For` as is, so the IP is only trusted on Vercel or behind a reverse proxy that sets `X-Real-IP` (then set `TRUST_PROXY=1`). Without that, automatic IP bans and `RATE_LIMIT_EXEMPT_IPS` are disabled (the server logs a warning); per-session, failure and global limits still apply.
-- **Headers**: Content-Security-Policy (`default-src 'self'`, no framing, no plugins, `connect-src 'self'`), Subresource Integrity on scripts, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, COOP/CORP, HSTS over HTTPS, no `X-Powered-By`.
+- **Headers**: Content-Security-Policy (`default-src 'self'`, no framing, no plugins, no inline event handlers (`script-src-attr 'none'`), `connect-src 'self'`), Subresource Integrity on scripts, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, COOP/CORP, HSTS over HTTPS, no `X-Powered-By`.
+- **Team PINs**: factory PINs refused online (see above); wrong PINs are limited per IP and alert the administrator (`pin-flood`) when they come from many addresses. There is deliberately no global lockout: an attacker could otherwise lock the team out. With 8+ digits, guessing from thousands of addresses would take months.
+- **Floods and scanners** ([`proxy.ts`](proxy.ts)): before any page or database work, an in-memory limiter per session and per IP answers floods with `429`; vulnerability probes (`/.env`, `/.git`, `*.php`, `wp-*`, source files, source maps…) get a bare `404`; pages accept only `GET` / `HEAD` (the app has no Server Actions); URLs over 2 KB get `414`. Polls of the live state share one cached database read, even when the cache expires under load. Volumetric DDoS is stopped upstream by the host (Vercel's firewall), not by the app: see *Production checklist* below.
+- **Source code**: no source maps are shipped (`productionBrowserSourceMaps: false`); the browser only gets minified UI code, never the server code, the secret key or database access. The API reference (`/docs`, `/api/openapi`) is only visible in local development or to a signed-in administrator.
 - **Privacy**: the gallery and the projector only ever show pseudonyms; full names and phone numbers stay in the administrator dashboard. Artworks are stored in a private bucket.
+
+### Production checklist
+
+1. Set real team PINs (SQL above) and keep `SUPABASE_SECRET_KEY` only in Vercel's environment variables (never `NEXT_PUBLIC_`). Rotate it in Supabase if it ever leaks.
+2. Vercel → Firewall: keep the automatic DDoS mitigation on, enable the **Bot Protection** managed rule, add a rate-limit rule on `/api/*` if needed, and switch on **Attack Challenge Mode** during an attack (visitors pass a browser check; scripts and bots don't).
+3. Vercel → Settings → Spend Management: set a spending cap, so a flood can't run up the bill.
+4. Supabase → Authentication: disable sign-ups (the app doesn't use Supabase Auth). Supabase → Database → Network restrictions: allow only the addresses that need direct database access.
+5. Watch `/admin → Security` during the event; ban by username if needed.
 
 ## Testing
 

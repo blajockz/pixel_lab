@@ -162,7 +162,7 @@ export function SettingsAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
           >
             <div>
               <label htmlFor="new-pin" className="label text-sm">
-                New host PIN (4–10 digits)
+                New host PIN (6–12 digits)
               </label>
               <input
                 id="new-pin"
@@ -170,10 +170,10 @@ export function SettingsAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
                 inputMode="numeric"
                 autoComplete="off"
                 value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 12))}
               />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={pin.length < 4}>
+            <button type="submit" className="btn btn-primary" disabled={pin.length < 6}>
               Change PIN
             </button>
             <button
@@ -197,7 +197,7 @@ export function SettingsAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
 
         <Card title="Administrator PIN" icon="shield" className="lg:col-span-2">
           <p className="text-sm text-lilac">
-            Rotate the administrator PIN before going live. Changing it signs out any other administrator sessions.
+            Rotate the administrator PIN before going live: the factory PINs are public and refused online. Changing it signs out any other administrator sessions.
           </p>
           <form
             className="flex flex-wrap items-end gap-2"
@@ -220,12 +220,12 @@ export function SettingsAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
                 inputMode="numeric"
                 autoComplete="current-password"
                 value={currentAdminPin}
-                onChange={(e) => setCurrentAdminPin(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                onChange={(e) => setCurrentAdminPin(e.target.value.replace(/\D/g, "").slice(0, 12))}
               />
             </div>
             <div>
               <label htmlFor="new-admin-pin" className="label text-sm">
-                New admin PIN (4–10 digits)
+                New admin PIN (8–12 digits)
               </label>
               <input
                 id="new-admin-pin"
@@ -234,10 +234,10 @@ export function SettingsAdmin({ snap, act, ask }: { snap: AdminSnapshot; act: Ac
                 inputMode="numeric"
                 autoComplete="new-password"
                 value={newAdminPin}
-                onChange={(e) => setNewAdminPin(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                onChange={(e) => setNewAdminPin(e.target.value.replace(/\D/g, "").slice(0, 12))}
               />
             </div>
-            <button type="submit" className="btn btn-primary" disabled={currentAdminPin.length < 4 || newAdminPin.length < 4}>
+            <button type="submit" className="btn btn-primary" disabled={currentAdminPin.length < 4 || newAdminPin.length < 8}>
               Change admin PIN
             </button>
           </form>

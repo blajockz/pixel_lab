@@ -84,19 +84,40 @@ function normalizeGuide(state: EventState): EventState {
   };
 }
 
-export async function liveState(fresh = false): Promise<EventState> {
-  if (!fresh && liveCache && Date.now() - liveCache.at < LIVE_TTL_MS) return liveCache.state;
+// One database read in flight at a time: when the cache expires under a
+// flood of polls, they all wait for the same answer instead of each
+// querying the database.
+let liveLoading: { promise: Promise<EventState>; gen: number } | null = null;
+let liveGen = 0;
+
+async function loadLive(): Promise<EventState> {
   const eventId = await currentEventId();
   const { data } = check(await db().rpc("live_state", { p_event_id: eventId }), "live state");
   if (!data) throw new HttpError(503, "The event is not configured yet.");
-  const state = normalizeGuide(data as EventState);
-  liveCache = { state, at: Date.now() };
-  return state;
+  return normalizeGuide(data as EventState);
+}
+
+export async function liveState(fresh = false): Promise<EventState> {
+  if (!fresh && liveCache && Date.now() - liveCache.at < LIVE_TTL_MS) return liveCache.state;
+  if (!fresh && liveLoading && liveLoading.gen === liveGen) return liveLoading.promise;
+  const gen = liveGen;
+  const promise = loadLive().then((state) => {
+    if (gen === liveGen) liveCache = { state, at: Date.now() };
+    return state;
+  });
+  const loading = { promise, gen };
+  liveLoading = loading;
+  promise.then(
+    () => { if (liveLoading === loading) liveLoading = null; },
+    () => { if (liveLoading === loading) liveLoading = null; },
+  );
+  return promise;
 }
 
 /** Call after a change so the next read is fresh. */
 export function invalidateLive() {
   liveCache = null;
+  liveGen++;
 }
 
 // ---------------------------------------------------------------- activity log
