@@ -135,6 +135,10 @@ export async function snapshot(req: NextRequest, ip: string): Promise<AdminSnaps
       registrationId: u.registration_id,
       fullName: reg?.full_name ?? "(deleted registration)",
       phone: reg?.phone ?? "",
+      field: reg?.field ?? "",
+      academicYear: reg?.academic_year ?? "",
+      affiliation: reg?.affiliation ?? ("intern" as const),
+      school: reg?.school ?? null,
       blocked: !!reg?.blocked,
       online: ms(u.last_seen_at) > onlineSince,
       createdAt: u.created_at,
@@ -147,19 +151,25 @@ export async function snapshot(req: NextRequest, ip: string): Promise<AdminSnaps
   return {
     state,
     online: participants.filter((p) => p.online).length,
-    registrations: regs.map((x) => ({
-      id: x.id,
-      fullName: x.full_name,
-      phone: x.phone,
-      field: x.field,
-      academicYear: x.academic_year,
-      affiliation: x.affiliation,
-      school: x.school,
-      createdAt: x.created_at,
-      blocked: x.blocked,
-      participantId: userByReg.get(x.id)?.id ?? null,
-      checkedIn: userByReg.has(x.id),
-    })),
+    registrations: regs.map((x) => {
+      const u = userByReg.get(x.id);
+      return {
+        id: x.id,
+        fullName: x.full_name,
+        phone: x.phone,
+        field: x.field,
+        academicYear: x.academic_year,
+        affiliation: x.affiliation,
+        school: x.school,
+        createdAt: x.created_at,
+        blocked: x.blocked,
+        participantId: u?.id ?? null,
+        checkedIn: !!u,
+        pseudonym: u?.pseudonym ?? null,
+        category: u ? slug(u.category_id) : null,
+        online: u ? ms(u.last_seen_at) > onlineSince : false,
+      };
+    }),
     participants,
     submissions: subs.flatMap((s) => {
       const doc = parsePixelDoc(s.pixel_data);
@@ -222,7 +232,7 @@ const schemas = {
   "save-registration": z.strictObject({ id: id.nullable(), body: z.record(z.string(), z.unknown()) }),
   "delete-registration": z.strictObject({ id }),
   "set-blocked": z.strictObject({ registrationId: id, blocked: z.boolean() }),
-  "update-participant": z.strictObject({ id, pseudonym: z.string().max(100).optional(), category: category.optional() }),
+  "update-participant": z.strictObject({ id, pseudonym: z.string().max(100).optional(), category: category.nullable().optional() }),
   "sign-out-participant": z.strictObject({ id }),
   "clear-draft": z.strictObject({ id }),
   "delete-participant": z.strictObject({ id }),
@@ -318,7 +328,9 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
         if (p.length < 2) throw new HttpError(400, "A pseudonym needs at least 2 characters.");
         update.pseudonym = p;
       }
-      if (body.category) update.category_id = r.categoryId.get(body.category as CategoryId);
+      if (body.category !== undefined) {
+        update.category_id = body.category === null ? null : r.categoryId.get(body.category as CategoryId);
+      }
       if (!Object.keys(update).length) break;
       const { data } = check(
         await db()
@@ -330,13 +342,15 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
         "participant",
       );
       if (!data?.length) throw new HttpError(404, "Participant not found.");
-      if (update.category_id) {
+      if (body.category !== undefined) {
         check(
           await db().from("submissions").update({ category_id: update.category_id }).eq("user_id", body.id as string).eq("event_id", eventId),
           "update participant submission category",
         );
       }
-      await log(`Participant edited: ${data[0].session_code}${update.pseudonym ? ` → “${update.pseudonym}”` : ""}${body.category ? ` → ${body.category}` : ""}`);
+      await log(
+        `Participant edited: ${data[0].session_code}${update.pseudonym ? ` → “${update.pseudonym}”` : ""}${body.category !== undefined ? ` → ${(body.category as string | null) ?? "no category"}` : ""}`,
+      );
       break;
     }
     case "sign-out-participant": {

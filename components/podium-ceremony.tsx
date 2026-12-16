@@ -3,28 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { categoryName, constraintInfo } from "@/lib/catalog";
 import { downloadCollectorCard } from "@/lib/collector-card";
-import type { GalleryEntry, GalleryResponse } from "@/lib/types";
+import { buildCeremonySlides } from "@/lib/podium";
+import type { GalleryResponse } from "@/lib/types";
 import { Artwork } from "./artwork";
 import { N7gdLogo } from "./n7gd-logo";
 import { PixelIcon } from "./pixel-icon";
 import { TimelapsePlayer } from "./timelapse-player";
 
-type CeremonySlide =
-  | { kind: "intro" }
-  | {
-      kind: "winner";
-      badge: string;
-      accent: string;
-      entry: GalleryEntry;
-      votes?: number;
-      subtitle: string;
-    }
-  | { kind: "summary" };
-
 const CONFETTI_COLORS = ["#8b5cff", "#3ee8ff", "#ff4fd8", "#ffd93d", "#4be38a", "#ffffff"];
 
 /** Lightweight pixel-square confetti burst fired whenever `burstKey` increments. */
-function PixelConfetti({ burstKey }: { burstKey: number }) {
+function PixelConfetti({ burstKey, intensity = "normal" }: { burstKey: number; intensity?: "normal" | "grand" }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -42,15 +31,19 @@ function PixelConfetti({ burstKey }: { burstKey: number }) {
     resize();
     window.addEventListener("resize", resize);
 
+    const count = intensity === "grand" ? 170 : 95;
     type Piece = { x: number; y: number; vx: number; vy: number; size: number; color: string; life: number };
-    const pieces: Piece[] = Array.from({ length: 110 }, (_, i) => {
-      const fromLeft = i % 2 === 0;
-      const spread = (Math.random() - 0.5) * 10;
+    const pieces: Piece[] = Array.from({ length: count }, (_, i) => {
+      const origin = intensity === "grand" ? i % 3 : i % 2;
+      const startX =
+        origin === 0 ? canvas.width * 0.14 : origin === 1 ? canvas.width * 0.86 : canvas.width * 0.5;
+      const baseVx = origin === 0 ? 5.5 : origin === 1 ? -5.5 : 0;
+      const spread = (Math.random() - 0.5) * 11;
       return {
-        x: fromLeft ? canvas.width * 0.15 : canvas.width * 0.85,
-        y: canvas.height * 0.25,
-        vx: (fromLeft ? 5 : -5) + spread,
-        vy: -9 - Math.random() * 7,
+        x: startX,
+        y: origin === 2 ? canvas.height * 0.18 : canvas.height * 0.25,
+        vx: baseVx + spread,
+        vy: -9 - Math.random() * 8,
         size: 6 + Math.floor(Math.random() * 6),
         color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
         life: 1,
@@ -64,10 +57,10 @@ function PixelConfetti({ burstKey }: { burstKey: number }) {
       for (const p of pieces) {
         p.x += p.vx;
         p.y += p.vy;
-        p.vy += 0.28;
+        p.vy += 0.26;
         p.vx *= 0.992;
-        p.life -= 0.008;
-        if (p.life > 0 && p.y < canvas.height + 20) {
+        p.life -= 0.0075;
+        if (p.life > 0 && p.y < canvas.height + 24) {
           alive++;
           ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
           ctx.fillStyle = p.color;
@@ -82,71 +75,59 @@ function PixelConfetti({ burstKey }: { burstKey: number }) {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [burstKey]);
+  }, [burstKey, intensity]);
 
   return <canvas ref={canvasRef} aria-hidden className="pointer-events-none fixed inset-0 z-10 h-full w-full" />;
 }
 
-/** Full-screen Projector Podium Ceremony: unveils 3rd -> 2nd -> 1st + Jury picks + Time-Lapse + Confetti. */
+/**
+ * Full-screen Podium Ceremony organized by award category:
+ *   1. Intro
+ *   2. Audience Choice (3rd -> 2nd -> 1st)
+ *   3. Jury Selected (Best Artwork, Most Creative)
+ *   4. Grand Finale: All 3 winning artworks (1st Audience, Best Artwork, Most Creative)
+ *      aligned horizontally as equal champions.
+ */
 export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse; onClose: () => void }) {
-  const byId = useMemo(() => new Map(gallery.entries.map((e) => [e.id, e])), [gallery.entries]);
-
-  const podiumItems = useMemo(() => {
-    const raw = gallery.awards.podium ?? [];
-    return raw
-      .map((slot) => ({ ...slot, entry: byId.get(slot.submissionId) }))
-      .filter((x): x is typeof x & { entry: GalleryEntry } => !!x.entry);
-  }, [gallery.awards.podium, byId]);
-
-  const slides = useMemo<CeremonySlide[]>(() => {
-    const list: CeremonySlide[] = [{ kind: "intro" }];
-    // Public podium: 3rd -> 2nd -> 1st for maximum suspense
-    const order: { place: 1 | 2 | 3; badge: string; accent: string; subtitle: string }[] = [
-      { place: 3, badge: "3RD PLACE · PUBLIC CHOICE", accent: "#f59e0b", subtitle: "Bronze Podium Winner" },
-      { place: 2, badge: "2ND PLACE · PUBLIC CHOICE", accent: "#cbd5e1", subtitle: "Silver Podium Winner" },
-      { place: 1, badge: "1ST PLACE · PUBLIC CHAMPION", accent: "#ffd93d", subtitle: "Crowd Favorite Champion!" },
-    ];
-    for (const meta of order) {
-      const slot = podiumItems.find((p) => p.place === meta.place);
-      if (slot) {
-        list.push({
-          kind: "winner",
-          badge: meta.badge,
-          accent: meta.accent,
-          entry: slot.entry,
-          votes: slot.votes,
-          subtitle: meta.subtitle,
-        });
-      }
-    }
-    const creative = gallery.awards.mostCreative ? byId.get(gallery.awards.mostCreative) : null;
-    if (creative) {
-      list.push({
-        kind: "winner",
-        badge: "JURY AWARD · MOST CREATIVE",
-        accent: "#ff4fd8",
-        entry: creative,
-        subtitle: "Selected by the N7GD Jury",
-      });
-    }
-    const best = gallery.awards.bestPixelArt ? byId.get(gallery.awards.bestPixelArt) : null;
-    if (best) {
-      list.push({
-        kind: "winner",
-        badge: "JURY AWARD · BEST PIXEL ART",
-        accent: "#3ee8ff",
-        entry: best,
-        subtitle: "Selected by the N7GD Jury",
-      });
-    }
-    list.push({ kind: "summary" });
-    return list;
-  }, [podiumItems, gallery.awards.mostCreative, gallery.awards.bestPixelArt, byId]);
-
+  const slides = useMemo(() => buildCeremonySlides(gallery), [gallery]);
   const [index, setIndex] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+
   const safeIndex = Math.min(index, slides.length - 1);
   const slide = slides[safeIndex];
-  const confettiBurst = slide.kind === "intro" ? 0 : safeIndex;
+
+  const confettiBurst = slide.kind === "winner" || slide.kind === "finale" ? safeIndex : 0;
+  const confettiIntensity: "normal" | "grand" =
+    slide.kind === "finale" || (slide.kind === "winner" && slide.grandReveal) ? "grand" : "normal";
+
+  // Chapter anchor indices so the organizer can see progress or jump directly to any award category.
+  const chapters = useMemo(() => {
+    const audienceIdx = slides.findIndex((s) => s.kind === "category" && s.category === "audience");
+    const juryIdx = slides.findIndex((s) => s.kind === "category" && s.category === "jury");
+    const finaleIdx = slides.findIndex((s) => s.kind === "finale");
+    return [
+      { id: "intro", label: "Intro", start: 0, end: audienceIdx > 0 ? audienceIdx - 1 : 0 },
+      {
+        id: "audience",
+        label: "Audience Choice",
+        start: audienceIdx,
+        end: juryIdx > audienceIdx ? juryIdx - 1 : audienceIdx,
+      },
+      {
+        id: "jury",
+        label: "Jury Selected",
+        start: juryIdx,
+        end: finaleIdx > juryIdx ? finaleIdx - 1 : juryIdx,
+      },
+      { id: "finale", label: "3 Winners", start: finaleIdx, end: finaleIdx },
+    ].filter((c) => c.start >= 0);
+  }, [slides]);
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -163,9 +144,26 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, slides.length]);
 
-  const first = podiumItems.find((p) => p.place === 1);
-  const second = podiumItems.find((p) => p.place === 2);
-  const third = podiumItems.find((p) => p.place === 3);
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
+
+  const nextLabel =
+    slide.kind === "category"
+      ? slide.category === "audience"
+        ? slide.hasWinners
+          ? "Reveal 3rd → 1st →"
+          : "Skip to Jury Selected →"
+        : slide.hasWinners
+          ? "Reveal Jury Picks →"
+          : "Go to Winners Lineup →"
+      : safeIndex === slides.length - 2
+        ? "Show All 3 Winners →"
+        : "Next Reveal →";
 
   return (
     <div
@@ -178,18 +176,52 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
       aria-modal="true"
       aria-label="Pixel Lab Winners Ceremony"
     >
-      <PixelConfetti burstKey={confettiBurst} />
+      <PixelConfetti burstKey={confettiBurst} intensity={confettiIntensity} />
 
       {/* Top ceremony bar */}
-      <header className="relative z-20 flex items-center justify-between gap-3 px-4 py-2 sm:px-6">
+      <header className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
         <div className="flex items-center gap-3">
-          <N7gdLogo className="w-[56px] sm:w-[76px]" />
+          <N7gdLogo className="w-[52px] sm:w-[72px]" />
           <span className="font-pixel text-base text-cyan sm:text-xl">WINNERS CEREMONY</span>
         </div>
+
+        {/* Category progress & quick chapter jumps */}
+        <nav className="hidden items-center gap-1 lg:flex" aria-label="Ceremony sections">
+          {chapters.map((ch) => {
+            const active = safeIndex >= ch.start && safeIndex <= ch.end;
+            const passed = safeIndex > ch.end;
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                aria-current={active ? "step" : undefined}
+                onClick={() => setIndex(ch.start)}
+                className={`border-2 border-ink px-2.5 py-1 font-pixel text-xs font-bold transition-colors ${
+                  active
+                    ? "bg-sun text-ink shadow-[2px_2px_0_#0b0820]"
+                    : passed
+                      ? "bg-violet-deep text-cream hover:bg-violet"
+                      : "bg-night-3 text-lilac hover:bg-[#33246f] hover:text-cream"
+                }`}
+              >
+                {ch.label}
+              </button>
+            );
+          })}
+        </nav>
+
         <div className="flex items-center gap-2">
           <span className="badge !bg-night-3 !text-cream">
             {safeIndex + 1} / {slides.length}
           </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost hidden sm:inline-flex"
+            onClick={toggleFullscreen}
+            title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          >
+            <PixelIcon name="fit" size={14} /> {fullscreen ? "Exit FS" : "Fullscreen"}
+          </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
             <PixelIcon name="close" size={14} /> Exit
           </button>
@@ -199,15 +231,33 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
       {/* Center stage */}
       <main className="relative z-20 flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-3 sm:px-8">
         {slide.kind === "intro" && (
-          <div className="pop-in max-w-2xl space-y-6 text-center">
+          <div className="ceremony-reveal max-w-3xl space-y-6 text-center">
             <span className="badge !bg-sun !px-4 !py-1.5 text-sm">
               <PixelIcon name="star" size={14} /> N7GD PIXEL ART WORKSHOP
             </span>
             <h1 className="pixel-title text-4xl sm:text-6xl">And the winners are…</h1>
             <p className="text-base text-lilac sm:text-xl">
               {gallery.entries.length} pixel artwork{gallery.entries.length === 1 ? "" : "s"} created live tonight. Press{" "}
-              <kbd className="border-2 border-ink bg-night-3 px-2 py-0.5 font-mono text-sm text-cyan">Space</kbd> or click below to unveil the podium!
+              <kbd className="border-2 border-ink bg-night-3 px-2 py-0.5 font-mono text-sm text-cyan">Space</kbd> or click
+              below to begin the ceremony!
             </p>
+            <div className="mx-auto grid max-w-2xl gap-2.5 sm:grid-cols-3">
+              <div className="panel-dark border-sun/80 p-3 text-center">
+                <p className="font-pixel text-xs text-sun">CATEGORY 1</p>
+                <p className="font-pixel mt-0.5 text-base font-bold text-cream">Audience Choice</p>
+                <p className="text-xs text-lilac">3rd → 2nd → 1st</p>
+              </div>
+              <div className="panel-dark border-cyan/80 p-3 text-center">
+                <p className="font-pixel text-xs text-cyan">CATEGORY 2</p>
+                <p className="font-pixel mt-0.5 text-base font-bold text-cream">Jury Selected</p>
+                <p className="text-xs text-lilac">Best Artwork &amp; Most Creative</p>
+              </div>
+              <div className="panel-dark border-magenta/80 p-3 text-center">
+                <p className="font-pixel text-xs text-magenta">FINALE</p>
+                <p className="font-pixel mt-0.5 text-base font-bold text-cream">All 3 Winners</p>
+                <p className="text-xs text-lilac">Champions Lineup</p>
+              </div>
+            </div>
             <div>
               <button
                 type="button"
@@ -221,9 +271,71 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
           </div>
         )}
 
+        {slide.kind === "category" && (
+          <div key={safeIndex} className="ceremony-reveal max-w-3xl space-y-6 text-center">
+            <span
+              className="inline-flex items-center gap-2 border-[3px] border-ink px-4 py-1.5 font-pixel text-sm font-bold text-ink shadow-[4px_4px_0_#0b0820]"
+              style={{ background: slide.accent }}
+            >
+              <PixelIcon name={slide.category === "audience" ? "heart" : "star"} size={15} />
+              {slide.stepLabel}
+            </span>
+            <h2 className="pixel-title text-4xl sm:text-6xl">{slide.title}</h2>
+            <p className="mx-auto max-w-xl text-base text-lilac sm:text-xl">{slide.subtitle}</p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              {slide.teasers.map((t, idx) => (
+                <div
+                  key={t.label}
+                  className="podium-card-in panel-dark flex min-w-[9.5rem] flex-col items-center gap-1.5 px-4 py-3"
+                  style={{ animationDelay: `${idx * 120}ms`, borderColor: t.accent }}
+                >
+                  <span
+                    className="badge !text-xs"
+                    style={{ background: t.accent, color: "#0b0820" }}
+                  >
+                    {t.label}
+                  </span>
+                  <span className="font-pixel text-2xl text-lilac/80">? ? ?</span>
+                </div>
+              ))}
+            </div>
+            {!slide.hasWinners && (
+              <p className="text-sm text-sun">
+                {slide.category === "audience"
+                  ? "No audience votes recorded yet."
+                  : "No jury picks selected yet."}
+              </p>
+            )}
+            <div>
+              <button
+                type="button"
+                className="btn btn-lg btn-primary"
+                onClick={() => setIndex((n) => Math.min(slides.length - 1, n + 1))}
+                autoFocus
+              >
+                <PixelIcon name="play" size={16} /> {nextLabel}
+              </button>
+            </div>
+          </div>
+        )}
+
         {slide.kind === "winner" && (
-          <div key={safeIndex} className="pop-in grid w-full max-w-4xl items-center gap-6 md:grid-cols-[minmax(0,22rem)_1fr]">
-            <div className="mx-auto w-full max-w-[22rem]">
+          <div
+            key={safeIndex}
+            className="ceremony-reveal grid w-full max-w-4xl items-center gap-6 md:grid-cols-[minmax(0,22rem)_1fr]"
+          >
+            <div
+              className="mx-auto w-full max-w-[22rem] p-2"
+              style={
+                slide.grandReveal
+                  ? {
+                      boxShadow: `0 0 36px ${slide.accent}55`,
+                      border: `3px solid ${slide.accent}`,
+                      background: "rgba(24, 16, 56, 0.85)",
+                    }
+                  : undefined
+              }
+            >
               <TimelapsePlayer
                 doc={slide.entry.doc}
                 label={`${slide.entry.title} by ${slide.entry.pseudonym}`}
@@ -233,12 +345,15 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
             </div>
 
             <div className="space-y-4 text-center md:text-left">
-              <span
-                className="inline-flex items-center gap-2 border-[3px] border-ink px-3 py-1 font-pixel text-sm font-bold text-ink shadow-[4px_4px_0_#0b0820] sm:text-base"
-                style={{ background: slide.accent }}
-              >
-                <PixelIcon name="star" size={16} /> {slide.badge}
-              </span>
+              <div className="flex flex-wrap items-center justify-center gap-2 md:justify-start">
+                <span className="badge !bg-night-3 !text-lilac">{slide.categoryLabel}</span>
+                <span
+                  className="inline-flex items-center gap-2 border-[3px] border-ink px-3 py-1 font-pixel text-sm font-bold text-ink shadow-[4px_4px_0_#0b0820] sm:text-base"
+                  style={{ background: slide.accent }}
+                >
+                  <PixelIcon name={slide.category === "audience" ? "heart" : "star"} size={16} /> {slide.badge}
+                </span>
+              </div>
               <h2 className="pixel-title text-3xl sm:text-5xl">{slide.entry.title}</h2>
               <p className="font-pixel text-2xl text-cyan sm:text-3xl">by {slide.entry.pseudonym}</p>
               <div className="flex flex-wrap justify-center gap-2 md:justify-start">
@@ -279,48 +394,96 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
           </div>
         )}
 
-        {slide.kind === "summary" && (
-          <div className="pop-in w-full max-w-5xl space-y-6 text-center">
-            <h2 className="pixel-title text-3xl sm:text-5xl">Pixel Lab Podium</h2>
-            {podiumItems.length === 0 ? (
-              <p className="text-lilac">No votes recorded yet.</p>
-            ) : (
-              <div className="grid items-end gap-4 sm:grid-cols-3">
-                {/* 2nd place (left) */}
-                <div className="order-2 sm:order-1">
-                  {second && (
-                    <div className="panel-dark space-y-2 p-3">
-                      <span className="badge !bg-[#cbd5e1]">2ND PLACE · {second.votes} ♥</span>
-                      <Artwork doc={second.entry.doc} label={second.entry.title} className="mx-auto max-w-[11rem]" />
-                      <p className="font-pixel text-lg font-bold text-cream">{second.entry.title}</p>
-                      <p className="text-sm text-cyan">{second.entry.pseudonym}</p>
+        {slide.kind === "finale" && (
+          <div key={safeIndex} className="w-full max-w-6xl space-y-5 text-center">
+            <div className="ceremony-reveal space-y-2">
+              <span className="badge !bg-sun !px-4 !py-1 text-sm">
+                <PixelIcon name="star" size={14} /> PIXEL LAB WINNERS
+              </span>
+              <h2 className="pixel-title text-3xl sm:text-5xl">All Three Champions!</h2>
+              <p className="text-sm text-lilac sm:text-base">
+                1st in Audience Choice · Best Artwork · Most Creative
+              </p>
+            </div>
+
+            {/* Equal horizontal lineup of all 3 winning artworks */}
+            <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-3">
+              {slide.winners.map((slot, idx) => (
+                <article
+                  key={slot.awardKey}
+                  className="podium-card-in panel-dark flex h-full flex-col justify-between gap-3 p-4 text-center"
+                  style={{
+                    animationDelay: `${idx * 170}ms`,
+                    borderColor: slot.accent,
+                    boxShadow: `inset 0 0 0 2px #241957, 5px 5px 0 rgba(11, 8, 32, 0.9), 0 0 26px ${slot.accent}40`,
+                  }}
+                >
+                  <div className="space-y-1.5">
+                    <span
+                      className="inline-flex items-center gap-1.5 border-[3px] border-ink px-3 py-1 font-pixel text-xs font-bold text-ink shadow-[3px_3px_0_#0b0820] sm:text-sm"
+                      style={{ background: slot.accent }}
+                    >
+                      <PixelIcon name={slot.icon} size={13} /> {slot.badge}
+                    </span>
+                    <p className="font-pixel text-xs uppercase tracking-widest text-lilac">{slot.title}</p>
+                  </div>
+
+                  {slot.entry ? (
+                    <>
+                      <div className="mx-auto w-full max-w-[14rem]">
+                        <Artwork
+                          doc={slot.entry.doc}
+                          label={`${slot.entry.title} by ${slot.entry.pseudonym}`}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="font-pixel truncate text-xl font-bold text-cream" title={slot.entry.title}>
+                          {slot.entry.title}
+                        </h3>
+                        <p className="font-pixel text-lg text-cyan">by {slot.entry.pseudonym}</p>
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                          <span className="badge !bg-violet !text-white">#{slot.entry.number}</span>
+                          <span className="badge">{categoryName(slot.entry.category)}</span>
+                          {slot.votes !== undefined && (
+                            <span className="badge !bg-magenta">
+                              <PixelIcon name="heart" size={11} /> {slot.votes}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost mx-auto w-full"
+                        onClick={() => {
+                          const entry = slot.entry!;
+                          void downloadCollectorCard({
+                            doc: entry.doc,
+                            title: entry.title,
+                            pseudonym: entry.pseudonym,
+                            category: entry.category,
+                            number: entry.number,
+                            constraintName: constraintInfo(entry.constraintId)?.name ?? null,
+                            awards: [slot.badge],
+                          });
+                        }}
+                      >
+                        <PixelIcon name="download" size={13} /> Winner Card
+                      </button>
+                    </>
+                  ) : (
+                    <div className="flex min-h-[14rem] flex-1 flex-col items-center justify-center border-2 border-dashed border-night-3 p-4 text-sm text-lilac">
+                      <PixelIcon name={slot.icon} size={22} className="mb-2 opacity-60" />
+                      <p>
+                        {slot.awardKey === "audience-1"
+                          ? "No audience votes yet."
+                          : "Not selected by jury yet."}
+                      </p>
                     </div>
                   )}
-                </div>
-                {/* 1st place (center, raised) */}
-                <div className="order-1 sm:order-2 sm:-translate-y-4">
-                  {first && (
-                    <div className="panel-dark space-y-2 border-sun p-4 shadow-[0_0_28px_rgba(255,217,61,0.35)]">
-                      <span className="badge !bg-sun">🏆 1ST PLACE · {first.votes} ♥</span>
-                      <Artwork doc={first.entry.doc} label={first.entry.title} className="mx-auto max-w-[13rem]" />
-                      <p className="font-pixel text-xl font-bold text-sun">{first.entry.title}</p>
-                      <p className="text-base font-semibold text-cyan">{first.entry.pseudonym}</p>
-                    </div>
-                  )}
-                </div>
-                {/* 3rd place (right) */}
-                <div className="order-3">
-                  {third && (
-                    <div className="panel-dark space-y-2 p-3">
-                      <span className="badge !bg-[#f59e0b]">3RD PLACE · {third.votes} ♥</span>
-                      <Artwork doc={third.entry.doc} label={third.entry.title} className="mx-auto max-w-[11rem]" />
-                      <p className="font-pixel text-lg font-bold text-cream">{third.entry.title}</p>
-                      <p className="text-sm text-cyan">{third.entry.pseudonym}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
+                </article>
+              ))}
+            </div>
+
             <p className="font-pixel text-sm text-lilac">Thank you for creating with N7GD · Pixel Lab!</p>
           </div>
         )}
@@ -342,7 +505,7 @@ export function PodiumCeremony({ gallery, onClose }: { gallery: GalleryResponse;
             className="btn btn-sm btn-primary"
             onClick={() => setIndex((n) => Math.min(slides.length - 1, n + 1))}
           >
-            Next Reveal →
+            {nextLabel}
           </button>
         ) : (
           <button type="button" className="btn btn-sm btn-cyan" onClick={() => setIndex(0)}>

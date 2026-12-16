@@ -159,6 +159,7 @@ function toOverview(s: AdminSnapshot): Overview {
 export function Admin() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [snap, setSnap] = useState<AdminSnapshot | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pending, setPending] = useState<{ id: number; patch: OptimisticPatch }[]>([]);
   const nextPendingId = useRef(1);
   const snapVersion = useRef(0);
@@ -188,6 +189,7 @@ export function Admin() {
           const next = await getAdminSnapshot();
           snapVersion.current = Math.max(snapVersion.current, next.state.version);
           setSnap(next);
+          setLastSyncedAt(Date.now());
         } catch (err) {
           if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
             setSignedIn(false);
@@ -201,13 +203,30 @@ export function Admin() {
     }
   }, []);
 
-  // Initial load + background poll (presence, registrations, activity log).
+  // Real-time background poll: faster (2.5s) on live people/event tabs so new
+  // registrations, check-ins, edits, drawings, and category changes appear right away.
+  const liveTab =
+    tab === "overview" ||
+    tab === "event" ||
+    tab === "registrations" ||
+    tab === "participants" ||
+    tab === "artworks" ||
+    tab === "votes";
   useEffect(() => {
     if (!signedIn) return;
     void reload();
-    const id = setInterval(() => !document.hidden && void reload(), 8000);
-    return () => clearInterval(id);
-  }, [signedIn, reload]);
+    const id = setInterval(() => !document.hidden && void reload(), liveTab ? 2500 : 6000);
+    const wake = () => {
+      if (!document.hidden) void reload();
+    };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [signedIn, reload, liveTab]);
 
   // Reload immediately only when an external change bumped live.version past our snapshot.
   const liveVersion = live?.version;
@@ -356,8 +375,12 @@ export function Admin() {
           </div>
         )}
         {tab === "guide" && <GuidePanel state={state} run={run} />}
-        {tab === "registrations" && <RegistrationsAdmin snap={viewSnap} act={act} ask={setConfirm} />}
-        {tab === "participants" && <ParticipantsAdmin snap={viewSnap} act={act} ask={setConfirm} />}
+        {tab === "registrations" && (
+          <RegistrationsAdmin snap={viewSnap} act={act} ask={setConfirm} lastSyncedAt={lastSyncedAt} onRefresh={reload} />
+        )}
+        {tab === "participants" && (
+          <ParticipantsAdmin snap={viewSnap} act={act} ask={setConfirm} lastSyncedAt={lastSyncedAt} onRefresh={reload} />
+        )}
         {tab === "artworks" && <ArtworksAdmin snap={viewSnap} act={act} ask={setConfirm} run={run} />}
         {tab === "votes" && <VotesAdmin snap={viewSnap} act={act} ask={setConfirm} run={run} />}
         {tab === "settings" && <SettingsAdmin snap={viewSnap} act={act} ask={setConfirm} />}

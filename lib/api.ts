@@ -416,7 +416,7 @@ export const adminSaveRegistration = (id: string | null, body: Record<string, un
 export const adminDeleteRegistration = (id: string) => adminAction("delete-registration", { id });
 export const adminSetBlocked = (registrationId: string, blocked: boolean) =>
   adminAction("set-blocked", { registrationId, blocked });
-export const adminUpdateParticipant = (id: string, patch: { pseudonym?: string; category?: CategoryId }) =>
+export const adminUpdateParticipant = (id: string, patch: { pseudonym?: string; category?: CategoryId | null }) =>
   adminAction("update-participant", { id, ...patch });
 export const adminSignOutParticipant = (id: string) => adminAction("sign-out-participant", { id });
 export const adminClearDraft = (id: string) => adminAction("clear-draft", { id });

@@ -54,6 +54,10 @@ export type AdminParticipant = ParticipantView & {
   registrationId: string;
   fullName: string;
   phone: string;
+  field: string;
+  academicYear: string;
+  affiliation: "intern" | "extern";
+  school: string | null;
   blocked: boolean;
   online: boolean;
   createdAt: string | null;
@@ -62,7 +66,13 @@ export type AdminParticipant = ParticipantView & {
   votedFor: number | null;
 };
 
-export type AdminRegistration = Registration & { participantId: string | null; checkedIn: boolean };
+export type AdminRegistration = Registration & {
+  participantId: string | null;
+  checkedIn: boolean;
+  pseudonym: string | null;
+  category: CategoryId | null;
+  online: boolean;
+};
 
 export type AdminSubmission = Submission & { votes: number; fullName: string; compliance: string | null };
 
@@ -135,7 +145,7 @@ export type AdminActions = {
   "save-registration": { id: string | null; body: Record<string, unknown> };
   "delete-registration": { id: string };
   "set-blocked": { registrationId: string; blocked: boolean };
-  "update-participant": { id: string; pseudonym?: string; category?: CategoryId };
+  "update-participant": { id: string; pseudonym?: string; category?: CategoryId | null };
   "sign-out-participant": { id: string };
   "clear-draft": { id: string };
   "delete-participant": { id: string };
