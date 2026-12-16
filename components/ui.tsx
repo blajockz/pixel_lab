@@ -74,7 +74,19 @@ export function Modal({
         if (!dismissible) e.preventDefault();
       }}
       onClose={() => {
-        if (dismissible) onClose();
+        if (dismissible) {
+          onClose();
+        } else if (open && ref.current && !ref.current.open) {
+          if (typeof ref.current.showModal === "function") {
+            try {
+              ref.current.showModal();
+            } catch {
+              ref.current.setAttribute("open", "");
+            }
+          } else {
+            ref.current.setAttribute("open", "");
+          }
+        }
       }}
       onClick={(e) => {
         if (dismissible && e.target === ref.current) onClose();

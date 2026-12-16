@@ -540,10 +540,18 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
       );
       await log("All hosts signed out");
       break;
-    case "reset-event":
+    case "reset-event": {
       check(await db().rpc("admin_reset_event", { p_event_id: eventId }), "reset event");
+      const { data: submitted } = check(
+        await db().from("submissions").select("user_id").eq("event_id", eventId),
+        "submitted users for event reset",
+      );
+      const keepIds = [...new Set((submitted ?? []).map((s) => s.user_id).filter(Boolean))];
+      const q = db().from("users").update({ category_id: null }).eq("event_id", eventId);
+      check(await (keepIds.length ? q.not("id", "in", `(${keepIds.join(",")})`) : q), "reset participant categories");
       await log("Event state reset");
       break;
+    }
     case "reset-all":
       check(await db().rpc("admin_wipe", { p_event_id: eventId }), "wipe");
       await log("Platform fully reset");

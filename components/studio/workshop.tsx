@@ -40,7 +40,6 @@ import { DemoColorInspector, DemoLiveBanner } from "./demo-color-guide";
 import {
   clearLocalDraft,
   forgetSyncedLocalDraft,
-  hasSeenChallengeWizard,
   markChallengeWizardSeen,
   readLocalDraft,
   readSavedDemoArt,
@@ -130,7 +129,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const latestLayers = useRef<Draft["layers"]>(initial.layers);
   const latestCategory = useRef<CategoryId | null>(participant.category);
   const prevChallengeStatus = useRef<"not-started" | "running" | "ended" | null>(null);
-  const wizardTriggeredFor = useRef<string | null>(null);
+  const archivedRunRef = useRef<string | null>(null);
   useEffect(() => {
     latestDoc.current = gridToDoc(grid, size);
     latestLayers.current = storedLayers(doc.state);
@@ -138,6 +137,30 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   useEffect(() => {
     latestCategory.current = category;
   }, [category]);
+
+  const openChallengeWizard = useCallback(
+    (startedAt: number | null) => {
+      const runKey = `${startedAt ?? "active"}`;
+      const currentDoc = latestDoc.current;
+      const hasPixels = currentDoc.data.some((k) => k > 0);
+      if (hasPixels && archivedRunRef.current !== runKey) {
+        archivedRunRef.current = runKey;
+        const archived: SavedDemoArt = {
+          doc: currentDoc,
+          layers: latestLayers.current,
+          savedAt: Date.now(),
+          challengeStartedAt: startedAt,
+        };
+        writeSavedDemoArt(participant.id, archived);
+        setSavedDemo(archived);
+        setWizardDemoDoc(currentDoc);
+      } else if (!hasPixels) {
+        setWizardDemoDoc(null);
+      }
+      setCategoryPromptOpen(true);
+    },
+    [participant.id],
+  );
 
   const live = useLiveState((s) => {
     const id = s.constraint?.announcementId;
@@ -148,36 +171,18 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       record(snapshot.doc, { before: snapshot, immediate: true });
     }
 
-    // Beginning of the challenge: archive warm-up demo art (if any) and show
-    // the Competition Wizard pop-up once per challenge run.
     const prev = prevChallengeStatus.current;
     prevChallengeStatus.current = s.challenge.status;
-    const startedAt = s.challenge.startedAt;
-    const runKey = `${startedAt ?? "active"}`;
+    if (s.challenge.status === "not-started") {
+      archivedRunRef.current = null;
+      return;
+    }
+
+    // Beginning of the challenge: archive warm-up demo art (if any) and show
+    // the Competition Wizard pop-up for participants who haven't picked a category yet.
     const isRunning = s.challenge.status === "running";
-    const justStartedLive = prev === "not-started" && isRunning;
-    const enteringAtStart = prev === null && isRunning && !latestCategory.current;
-    if (
-      (justStartedLive || enteringAtStart) &&
-      wizardTriggeredFor.current !== runKey &&
-      !hasSeenChallengeWizard(participant.id, startedAt)
-    ) {
-      wizardTriggeredFor.current = runKey;
-      const currentDoc = latestDoc.current;
-      if (currentDoc.data.some((k) => k > 0)) {
-        const archived: SavedDemoArt = {
-          doc: currentDoc,
-          layers: latestLayers.current,
-          savedAt: Date.now(),
-          challengeStartedAt: startedAt,
-        };
-        writeSavedDemoArt(participant.id, archived);
-        setSavedDemo(archived);
-        setWizardDemoDoc(currentDoc);
-      } else {
-        setWizardDemoDoc(null);
-      }
-      setCategoryPromptOpen(true);
+    if (isRunning && !latestCategory.current && (prev === "not-started" || prev === null)) {
+      openChallengeWizard(s.challenge.startedAt);
     }
   });
 
@@ -222,9 +227,6 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
             setCategory(nextCat);
             if (nextCat && prevCat) {
               setToast(`Your category was updated to ${KITS[nextCat].title.replace(" kit", "")} by the team.`);
-            } else if (nextCat === null && live?.challenge.status === "running") {
-              setWizardDemoDoc(null);
-              setCategoryPromptOpen(true);
             }
           }
         }
@@ -787,7 +789,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       />
 
       <CompetitionCategoryModal
-        open={categoryPromptOpen}
+        open={categoryPromptOpen || (live?.challenge.status === "running" && !category)}
         required={live?.challenge.status === "running" && !category}
         onClose={() => {
           setCategoryPromptOpen(false);
@@ -797,7 +799,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         }}
         enabled={live?.categories}
         currentSize={size}
-        demoDoc={wizardDemoDoc}
+        demoDoc={wizardDemoDoc ?? (live?.challenge.status === "running" && !category && !isEmptyGrid(grid) ? gridToDoc(grid, size) : null)}
         pseudonym={pseudonym ?? "Artist"}
         onClearCanvas={() => {
           if (!isEmptyGrid(grid)) {

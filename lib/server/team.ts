@@ -163,6 +163,18 @@ export async function patchState(req: NextRequest, ip: string): Promise<EventSta
   }
   if (Object.keys(ev).length) check(await db().from("events").update(ev).eq("id", eventId), "update event");
 
+  // When resetting back to warm-up, clear categories for participants who haven't submitted yet
+  // so everyone gets a fresh category selection pop-up when the challenge starts.
+  if (patch.challenge?.action === "reset") {
+    const { data: submitted } = check(
+      await db().from("submissions").select("user_id").eq("event_id", eventId),
+      "submitted users for reset",
+    );
+    const keepIds = [...new Set((submitted ?? []).map((s) => s.user_id).filter(Boolean))];
+    const q = db().from("users").update({ category_id: null }).eq("event_id", eventId);
+    check(await (keepIds.length ? q.not("id", "in", `(${keepIds.join(",")})`) : q), "reset participant categories");
+  }
+
   if (patch.guide) {
     const g = patch.guide;
     const row: Record<string, unknown> = { event_id: eventId };
