@@ -121,6 +121,22 @@ test("Pixel Lab API", { skip: skipReason(), concurrency: false }, async (t) => {
     assert.ok([401, 403].includes((await new Client().get("/api/host/overview")).status));
   });
 
+  await t.test("weak or public PINs are refused, and the API map is admin-only", async () => {
+    const refused = async (action: string, body: Record<string, string>, why: RegExp) => {
+      const r = await admin.post<{ error: string }>(`/api/admin/${action}`, body);
+      assert.equal(r.status, 400, `${action} ${JSON.stringify(body)}`);
+      assert.match(r.body.error, why);
+    };
+    await refused("set-host-pin", { pin: "1234" }, /6 to 12 digits/);
+    await refused("set-host-pin", { pin: HOST_PIN === "945610" ? "561789" : "945610" }, /public/);
+    await refused("set-host-pin", { pin: "777777" }, /easy to guess/);
+    await refused("set-admin-pin", { currentPin: ADMIN_PIN, pin: "123456" }, /8 to 12 digits/);
+    await refused("set-admin-pin", { currentPin: ADMIN_PIN, pin: "23456789" }, /easy to guess/);
+    assert.equal((await new Client().get("/api/openapi")).status, 404);
+    assert.equal((await host.get("/api/openapi")).status, 404);
+    assert.equal((await admin.get("/api/openapi")).status, 200);
+  });
+
   await t.test("registration: validation, duplicates, honeypot", async () => {
     const bad = await desk.post<{ fields: Record<string, string> }>("/api/register", { ...person("X"), phone: "123" });
     assert.equal(bad.status, 400);

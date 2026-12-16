@@ -238,7 +238,7 @@ test("openapi: documents essential navigation pages and API routes safely", asyn
   }
 
   // Untrusted x-forwarded-host must be ignored by GET /api/openapi.
-  await withEnv({ TRUST_PROXY: undefined, VERCEL: undefined }, async () => {
+  await withEnv({ TRUST_PROXY: undefined, VERCEL: undefined, NODE_ENV: "development" }, async () => {
     const req = new NextRequest("http://localhost:3000/api/openapi", {
       headers: { host: "localhost:3000", "x-forwarded-host": "evil.example" },
     });
@@ -246,5 +246,33 @@ test("openapi: documents essential navigation pages and API routes safely", asyn
     assert.equal(res.status, 200);
     const json = (await res.json()) as { servers: { url: string }[] };
     assert.equal(json.servers[0].url, "http://localhost:3000");
+  });
+
+  // Outside development the map of the API is for a signed-in administrator only.
+  await withEnv({ TRUST_PROXY: undefined, VERCEL: undefined, NODE_ENV: "production" }, async () => {
+    const res = await getOpenApi(new NextRequest("http://localhost:3000/api/openapi", { headers: { host: "localhost:3000" } }));
+    assert.equal(res.status, 404);
+  });
+});
+
+test("proxy: scanner probes, page methods, long URLs and developer pages", () => {
+  withEnv({ TRUST_PROXY: undefined, VERCEL: undefined, NODE_ENV: "production" }, () => {
+    const at = (path: string, init?: ConstructorParameters<typeof NextRequest>[1]) => proxy(new NextRequest("http://localhost:3000" + path, init)).status;
+    for (const probe of ["/.env", "/.git/config", "/wp-login.php", "/index.php", "/backup.sql", "/app/page.tsx", "/static/app.js.map", "/phpmyadmin/", "/admin/.env.local", "/cgi-bin/x"]) {
+      assert.equal(at(probe), 404, probe);
+    }
+    for (const page of ["/", "/studio", "/admin", "/organizer", "/feedback", "/qr", "/register", "/access", "/.well-known/security.txt"]) {
+      assert.equal(at(page), 200, page);
+    }
+    assert.equal(at("/studio", { method: "POST" }), 405, "pages are read-only (no Server Actions)");
+    assert.equal(at("/?q=" + "a".repeat(3000)), 414);
+    assert.equal(at("/docs"), 404, "developer docs hidden online");
+    assert.equal(at("/docs", { headers: { cookie: "pl_team=" + "a".repeat(43) } }), 200);
+    const home = proxy(new NextRequest("http://localhost:3000/"));
+    const csp = home.headers.get("content-security-policy") ?? "";
+    assert.ok(csp, `no CSP (status ${home.status}, headers ${[...home.headers.keys()].join(",")})`);
+    assert.match(csp, /script-src-attr\s'none'/);
+    assert.match(csp, /object-src\s'none'/);
+    assert.match(csp, /frame-ancestors\s'none'/);
   });
 });

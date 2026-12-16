@@ -472,7 +472,7 @@ export function buildOpenApiSpec(serverUrl = "") {
               required: ["role", "pin"],
               properties: {
                 role: { type: "string", enum: ["host", "admin"], example: "host" },
-                pin: { type: "string", example: "945610" },
+                pin: { type: "string", example: "<your PIN>" },
               },
             }),
           },
@@ -593,7 +593,7 @@ export function buildOpenApiSpec(serverUrl = "") {
           tags: ["Admin (/admin)"],
           summary: "Run an administrator action",
           description:
-            "Supported actions: `update-platform`, `announce`, `save-registration`, `delete-registration`, `set-blocked`, `update-participant`, `sign-out-participant`, `clear-draft`, `delete-participant`, `update-submission`, `delete-submission`, `delete-vote`, `reset-votes`, `set-host-pin`, `set-admin-pin`, `sign-out-hosts`, `reset-event`, `reset-all`, `clear-log`, `ban-ip`, `unban-ip`, `delete-feedback`, `clear-feedback`.",
+            "Supported actions: `update-platform`, `announce`, `save-registration`, `delete-registration`, `set-blocked`, `update-participant`, `sign-out-participant`, `clear-draft`, `delete-participant`, `update-submission`, `delete-submission`, `delete-vote`, `reset-votes`, `set-host-pin`, `set-admin-pin`, `sign-out-hosts`, `reset-event`, `reset-all`, `clear-log`, `ban-user`, `unban-user`, `unban-ip`, `delete-feedback`, `clear-feedback`.",
           security: [{ teamCookie: [] }],
           parameters: [
             {
@@ -622,7 +622,8 @@ export function buildOpenApiSpec(serverUrl = "") {
                   "reset-event",
                   "reset-all",
                   "clear-log",
-                  "ban-ip",
+                  "ban-user",
+                  "unban-user",
                   "unban-ip",
                   "delete-feedback",
                   "clear-feedback",
@@ -654,11 +655,11 @@ export function buildOpenApiSpec(serverUrl = "") {
                   },
                   setAdminPin: {
                     summary: "set-admin-pin: rotate admin PIN (revokes other admin sessions)",
-                    value: { currentPin: "561789", pin: "654321" },
+                    value: { currentPin: "<current PIN>", pin: "<new PIN, 8 to 12 digits>" },
                   },
-                  banIp: {
-                    summary: "ban-ip: ban an IPv4 or IPv6 address",
-                    value: { ip: "203.0.113.7", minutes: 60, reason: "Abusive traffic" },
+                  banUser: {
+                    summary: "ban-user: block a participant by username and pause their network (unless shared)",
+                    value: { participantId: "00000000-0000-4000-8000-000000000000", minutes: 60, reason: "Abusive behaviour" },
                   },
                   emptyBody: {
                     summary: "reset-votes / sign-out-hosts / reset-event / clear-log / clear-feedback",
