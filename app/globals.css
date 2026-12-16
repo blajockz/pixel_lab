@@ -799,6 +799,55 @@ body {
   animation: pop-in 220ms steps(4) both;
 }
 
+/* Dramatic podium ceremony reveal animations (category banners, winner spotlight, finale lineup). */
+@keyframes ceremony-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.ceremony-reveal {
+  animation: ceremony-reveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes podium-card-in {
+  0% {
+    opacity: 0;
+    transform: translateY(28px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.podium-card-in {
+  animation: podium-card-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Arabic / RTL typography: zero letter-spacing so cursive Arabic ligatures stay connected cleanly. */
+[dir="rtl"],
+[lang="ar"] {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+}
+[dir="rtl"] .font-pixel,
+[dir="rtl"] .pixel-title,
+[dir="rtl"] .label,
+[dir="rtl"] .badge,
+[dir="rtl"] .btn,
+[dir="rtl"] .choice {
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+}
+
 /* Idle bob for the in-game previews (two pixel-steps, like a sprite). */
 @keyframes bob {
   50% {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   getOverview,
@@ -14,11 +14,13 @@ import {
 } from "@/lib/api";
 import { CONSTRAINTS, categoryName, constraintInfo } from "@/lib/catalog";
 import { docToGrid, downloadDataUrl, gridToPngDataUrl, safeFilename } from "@/lib/pixels";
+import { galleryFromOverview } from "@/lib/podium";
 import { useLiveState } from "@/lib/use-live";
 import type { ConstraintId, EventState } from "@/lib/types";
 import { Artwork } from "../artwork";
 import { N7gdLogo } from "../n7gd-logo";
 import { PixelIcon } from "../pixel-icon";
+import { PodiumCeremony } from "../podium-ceremony";
 import { SceneShell, Wordmark } from "../scene-shell";
 import { ChallengeTimer, Switch, Toast } from "../ui";
 import { GuidePanel } from "./guide-panel";
@@ -245,25 +247,84 @@ export function LiveControl({ state, run }: { state: EventState; run: (p: StateP
   );
 }
 
-export function Artworks({ overview, state, run }: { overview: Overview; state: EventState; run: (p: StatePatch, msg?: string) => void }) {
+export function Artworks({
+  overview,
+  state,
+  run,
+  onLaunchPodium,
+}: {
+  overview: Overview;
+  state: EventState;
+  run: (p: StatePatch, msg?: string) => void;
+  onLaunchPodium?: () => void;
+}) {
+  const [localCeremonyOpen, setLocalCeremonyOpen] = useState(false);
+  const ceremonyGallery = useMemo(() => galleryFromOverview(overview, state), [overview, state]);
   const maxVotes = Math.max(0, ...overview.submissions.map((s) => s.votes));
+  const launchPodium = onLaunchPodium ?? (() => setLocalCeremonyOpen(true));
+
+  const audienceTop = ceremonyGallery.awards.podium?.find((p) => p.place === 1);
+  const audienceFirst = audienceTop ? ceremonyGallery.entries.find((e) => e.id === audienceTop.submissionId) ?? null : null;
+  const bestArt = state.awards.bestPixelArt
+    ? ceremonyGallery.entries.find((e) => e.id === state.awards.bestPixelArt) ?? null
+    : null;
+  const mostCreative = state.awards.mostCreative
+    ? ceremonyGallery.entries.find((e) => e.id === state.awards.mostCreative) ?? null
+    : null;
+
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-        <Card title="Results" icon="star">
+        <Card title="Results & podium" icon="star">
           <p className="text-sm text-lilac">
             Jury (the two speakers) picks <strong className="text-cream">Best pixel art</strong> and{" "}
             <strong className="text-cream">Most creative</strong> with the artwork buttons below. The{" "}
-            <strong className="text-cream">Public prize</strong> goes to the most voted artwork.
+            <strong className="text-cream">Audience choice</strong> podium (3rd → 1st) is ranked automatically from live
+            votes.
           </p>
+          <div className="grid gap-2 text-xs sm:grid-cols-3">
+            <div className="border-2 border-ink bg-night-3 px-2.5 py-2">
+              <p className="font-pixel text-sun">Audience #1</p>
+              <p className="truncate font-semibold text-cream">
+                {audienceFirst ? `#${audienceFirst.number} ${audienceFirst.title} (${audienceTop?.votes ?? 0} ♥)` : "No votes yet"}
+              </p>
+            </div>
+            <div className="border-2 border-ink bg-night-3 px-2.5 py-2">
+              <p className="font-pixel text-cyan">Best artwork</p>
+              <p className="truncate font-semibold text-cream">
+                {bestArt ? `#${bestArt.number} ${bestArt.title}` : "Pick below"}
+              </p>
+            </div>
+            <div className="border-2 border-ink bg-night-3 px-2.5 py-2">
+              <p className="font-pixel text-magenta">Most creative</p>
+              <p className="truncate font-semibold text-cream">
+                {mostCreative ? `#${mostCreative.number} ${mostCreative.title}` : "Pick below"}
+              </p>
+            </div>
+          </div>
           <Switch
             checked={state.awards.revealed}
             onChange={(v) => run({ awards: { revealed: v } }, v ? "Results revealed" : "Results hidden")}
             label="Reveal results in the gallery"
           />
-          <Link href="/gallery" target="_blank" className="btn btn-cyan w-full">
-            <PixelIcon name="gallery" size={16} /> Open gallery for the projector
-          </Link>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              className="btn !bg-sun !text-ink w-full"
+              disabled={ceremonyGallery.entries.length === 0}
+              title={
+                ceremonyGallery.entries.length > 0
+                  ? "Launch the Podium Ceremony animation (Audience 3rd → 1st, Jury Picks, 3-Winners Finale)"
+                  : "Waiting for at least one visible submission"
+              }
+              onClick={launchPodium}
+            >
+              <PixelIcon name="star" size={16} /> Launch Podium Ceremony
+            </button>
+            <Link href="/gallery" target="_blank" className="btn btn-cyan w-full">
+              <PixelIcon name="gallery" size={16} /> Open gallery for the projector
+            </Link>
+          </div>
         </Card>
         <Card title="Jury criteria" icon="check">
           <ul className="space-y-1 text-sm">
@@ -354,6 +415,10 @@ export function Artworks({ overview, state, run }: { overview: Overview; state: 
           ))}
         </div>
       )}
+
+      {!onLaunchPodium && localCeremonyOpen && (
+        <PodiumCeremony gallery={ceremonyGallery} onClose={() => setLocalCeremonyOpen(false)} />
+      )}
     </div>
   );
 }
@@ -365,8 +430,14 @@ export function Organizer() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>("guide");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [ceremonyOpen, setCeremonyOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const state = useLiveState();
+
+  const ceremonyGallery = useMemo(
+    () => (overview && state ? galleryFromOverview(overview, state) : null),
+    [overview, state],
+  );
 
   useEffect(() => {
     // The session is an httpOnly cookie: ask the server.
@@ -404,6 +475,8 @@ export function Organizer() {
     { id: "artworks", label: `Artworks${overview ? ` (${overview.submissions.length})` : ""}`, icon: "gallery" },
   ];
 
+  const canLaunchPodium = !!ceremonyGallery && ceremonyGallery.entries.length > 0;
+
   return (
     // The guide editor fills exactly one screen (like the studio), so the canvas fits.
     <div className={`grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
@@ -426,6 +499,19 @@ export function Organizer() {
               <PixelIcon name={t.icon} size={14} /> {t.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="btn btn-sm !bg-sun !text-ink"
+            disabled={!canLaunchPodium}
+            title={
+              canLaunchPodium
+                ? "Launch full-screen Podium Ceremony animation"
+                : "Waiting for at least one visible submission"
+            }
+            onClick={() => setCeremonyOpen(true)}
+          >
+            <PixelIcon name="star" size={14} /> Podium Ceremony
+          </button>
           <Link href="/projector" target="_blank" className="btn btn-sm btn-cyan" title="Open live room projector screen">
             <PixelIcon name="clock" size={14} /> Live screen
           </Link>
@@ -448,9 +534,13 @@ export function Organizer() {
         {!state ? null : tab === "guide" ? (
           <GuidePanel state={state} run={run} />
         ) : overview ? (
-          <Artworks overview={overview} state={state} run={run} />
+          <Artworks overview={overview} state={state} run={run} onLaunchPodium={() => setCeremonyOpen(true)} />
         ) : null}
       </main>
+
+      {ceremonyOpen && ceremonyGallery && (
+        <PodiumCeremony gallery={ceremonyGallery} onClose={() => setCeremonyOpen(false)} />
+      )}
 
       <Toast message={toast} onDone={() => setToast(null)} />
     </div>

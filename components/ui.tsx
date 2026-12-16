@@ -16,6 +16,8 @@ export function Modal({
   tone = "violet",
   children,
   wide,
+  dir,
+  lang,
 }: {
   open: boolean;
   onClose: () => void;
@@ -24,6 +26,8 @@ export function Modal({
   tone?: "violet" | "magenta" | "cyan";
   children: React.ReactNode;
   wide?: boolean;
+  dir?: "ltr" | "rtl";
+  lang?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -70,11 +74,20 @@ export function Modal({
       }`}
     >
       {open && (
-        <div className="pop-in flex max-h-[calc(92dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col">
+        <div
+          dir={dir}
+          lang={lang}
+          className="pop-in flex max-h-[calc(92dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col"
+        >
           <div className={`panel-header ${header}`}>
             {icon && <PixelIcon name={icon} size={18} />}
             <h2 className="flex-1 text-lg">{title}</h2>
-            <button type="button" onClick={onClose} className="-my-1 -mr-1 grid h-10 w-10 place-items-center" aria-label="Close">
+            <button
+              type="button"
+              onClick={onClose}
+              className={`-my-1 grid h-10 w-10 place-items-center ${dir === "rtl" ? "-ml-1" : "-mr-1"}`}
+              aria-label="Close"
+            >
               <PixelIcon name="close" size={18} />
             </button>
           </div>

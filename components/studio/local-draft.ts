@@ -14,8 +14,22 @@ export type LocalDraft = {
   synced: boolean;
 };
 
+/** Warm-up / demo artwork archived on this device when the competition begins. */
+export type SavedDemoArt = {
+  doc: PixelDoc;
+  layers?: Draft["layers"];
+  savedAt: number;
+  challengeStartedAt: number | null;
+};
+
 const PREFIX = "pixellab:draft:";
+const DEMO_PREFIX = "pixellab:demo-art:";
+const WIZARD_PREFIX = "pixellab:challenge-wizard:";
+
 const key = (participantId: string) => `${PREFIX}${participantId}`;
+const demoKey = (participantId: string) => `${DEMO_PREFIX}${participantId}`;
+const wizardKey = (participantId: string, startedAt: number | null) =>
+  `${WIZARD_PREFIX}${participantId}:${startedAt ?? "active"}`;
 
 export function readLocalDraft(participantId: string): LocalDraft | null {
   try {
@@ -96,5 +110,53 @@ export function clearLocalDraft(participantId: string) {
     localStorage.removeItem(key(participantId));
   } catch {
     // Storage disabled: nothing kept.
+  }
+}
+
+// ------------------------------------------------------------ saved demo art
+
+/** Reads the warm-up/demo artwork archived when transitioning to the competition. */
+export function readSavedDemoArt(participantId: string): SavedDemoArt | null {
+  try {
+    const raw = localStorage.getItem(demoKey(participantId));
+    return raw ? (JSON.parse(raw) as SavedDemoArt) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the warm-up/demo artwork locally so the participant can download or restore it later. */
+export function writeSavedDemoArt(participantId: string, demo: SavedDemoArt) {
+  const k = demoKey(participantId);
+  try {
+    localStorage.setItem(k, JSON.stringify(demo));
+    return;
+  } catch {
+    // Quota tight: retry without optional layers so at least the flattened demo art is preserved.
+  }
+  try {
+    localStorage.setItem(k, JSON.stringify({ ...demo, layers: null }));
+  } catch {
+    // Storage unavailable/disabled.
+  }
+}
+
+// ------------------------------------------------------------ challenge start wizard flag
+
+/** True once the participant has already seen/completed the challenge-start popup for this run. */
+export function hasSeenChallengeWizard(participantId: string, startedAt: number | null): boolean {
+  try {
+    return localStorage.getItem(wizardKey(participantId, startedAt)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Marks the challenge-start popup as completed/dismissed for this challenge run. */
+export function markChallengeWizardSeen(participantId: string, startedAt: number | null) {
+  try {
+    localStorage.setItem(wizardKey(participantId, startedAt), "1");
+  } catch {
+    // Storage unavailable/disabled.
   }
 }

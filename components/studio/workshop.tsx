@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getMe, signOut, type Me } from "@/lib/api";
+import { briefCopy } from "@/lib/brief-i18n";
 import { DEFAULT_PALETTE, constraintInfo } from "@/lib/catalog";
 import {
   docToGrid,
@@ -30,13 +31,27 @@ import { N7gdLogo } from "../n7gd-logo";
 import { PixelIcon } from "../pixel-icon";
 import { Wordmark } from "../scene-shell";
 import { ChallengeTimer, Modal, Toast } from "../ui";
+import { BriefLanguageSwitcher } from "./brief-language-switcher";
 import { CanvasSizeDialog } from "./canvas-size-dialog";
 import { CompetitionCategoryModal } from "./category-picker-modal";
 import { CategoryTabs } from "./category-tabs";
+import { ChallengeBriefModal } from "./challenge-brief-modal";
+import { DemoArtModal } from "./demo-art-modal";
 import { DemoColorInspector, DemoLiveBanner } from "./demo-color-guide";
-import { clearLocalDraft, forgetSyncedLocalDraft, readLocalDraft, writeLocalDraft } from "./local-draft";
+import {
+  clearLocalDraft,
+  forgetSyncedLocalDraft,
+  hasSeenChallengeWizard,
+  markChallengeWizardSeen,
+  readLocalDraft,
+  readSavedDemoArt,
+  writeLocalDraft,
+  writeSavedDemoArt,
+  type SavedDemoArt,
+} from "./local-draft";
 import { SubmitDialog } from "./submit-dialog";
 import { STATUS_LABEL, useAutosave, type SaveStatus } from "./use-autosave";
+import { useBriefLocale } from "./use-brief-locale";
 
 /** Newest copy between this device and the server (respecting admin clears). */
 function pickInitial(me: Me): {
@@ -85,11 +100,13 @@ const STATUS_STYLE: Record<SaveStatus, string> = {
 export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () => void }) {
   const router = useRouter();
   const participant = me.participant;
-  // Category stays null during warm-up/demo and is selected automatically once the competition starts.
+  const [pseudonym, setPseudonym] = useState<string | null>(participant.pseudonym);
+  // Category stays null during warm-up/demo and is selected via the Competition Wizard pop-up when the challenge starts.
   const [category, setCategory] = useState<CategoryId | null>(participant.category);
-  const [categoryPromptDismissed, setCategoryPromptDismissed] = useState(false);
   const [categoryPromptOpen, setCategoryPromptOpen] = useState(false);
-  const [wasCompetitionStarted, setWasCompetitionStarted] = useState(false);
+  const [wizardDemoDoc, setWizardDemoDoc] = useState<PixelDoc | null>(null);
+  const [savedDemo, setSavedDemo] = useState<SavedDemoArt | null>(() => readSavedDemoArt(participant.id));
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoInspectorOpen, setDemoInspectorOpen] = useState(false);
   const [initial] = useState(() => pickInitial(me));
   const [initialState] = useState(() => docStateFrom(initial.doc.size, docToGrid(initial.doc), initial.layers));
@@ -111,16 +128,58 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [before, setBefore] = useState<Draft["before"]>(initial.before);
   const beforeId = useRef(initial.before?.announcementId ?? null);
   const latestDoc = useRef(initial.doc);
+  const latestLayers = useRef<Draft["layers"]>(initial.layers);
+  const latestCategory = useRef<CategoryId | null>(participant.category);
+  const prevChallengeStatus = useRef<"not-started" | "running" | "ended" | null>(null);
+  const wizardTriggeredFor = useRef<string | null>(null);
   useEffect(() => {
     latestDoc.current = gridToDoc(grid, size);
-  }, [grid, size]);
+    latestLayers.current = storedLayers(doc.state);
+  }, [grid, size, doc.state]);
+  useEffect(() => {
+    latestCategory.current = category;
+  }, [category]);
+
   const live = useLiveState((s) => {
     const id = s.constraint?.announcementId;
-    if (!id || beforeId.current === id) return;
-    beforeId.current = id;
-    const snapshot = { doc: latestDoc.current, announcementId: id };
-    setBefore(snapshot);
-    record(snapshot.doc, { before: snapshot, immediate: true });
+    if (id && beforeId.current !== id) {
+      beforeId.current = id;
+      const snapshot = { doc: latestDoc.current, announcementId: id };
+      setBefore(snapshot);
+      record(snapshot.doc, { before: snapshot, immediate: true });
+    }
+
+    // Beginning of the challenge: archive warm-up demo art (if any) and show
+    // the Competition Wizard pop-up once per challenge run.
+    const prev = prevChallengeStatus.current;
+    prevChallengeStatus.current = s.challenge.status;
+    const startedAt = s.challenge.startedAt;
+    const runKey = `${startedAt ?? "active"}`;
+    const isRunning = s.challenge.status === "running";
+    const justStartedLive = prev === "not-started" && isRunning;
+    const enteringAtStart = prev === null && isRunning && !latestCategory.current;
+    if (
+      (justStartedLive || enteringAtStart) &&
+      wizardTriggeredFor.current !== runKey &&
+      !hasSeenChallengeWizard(participant.id, startedAt)
+    ) {
+      wizardTriggeredFor.current = runKey;
+      const currentDoc = latestDoc.current;
+      if (currentDoc.data.some((k) => k > 0)) {
+        const archived: SavedDemoArt = {
+          doc: currentDoc,
+          layers: latestLayers.current,
+          savedAt: Date.now(),
+          challengeStartedAt: startedAt,
+        };
+        writeSavedDemoArt(participant.id, archived);
+        setSavedDemo(archived);
+        setWizardDemoDoc(currentDoc);
+      } else {
+        setWizardDemoDoc(null);
+      }
+      setCategoryPromptOpen(true);
+    }
   });
 
   const [primary, setPrimary] = useState(DEFAULT_PALETTE[2]);
@@ -136,10 +195,13 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [exportScale, setExportScale] = useState(16);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [sizeOpen, setSizeOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
+  const [briefLocale, setBriefLocale] = useBriefLocale();
+  const brief = briefCopy(briefLocale);
   const [dismissedAnnouncement, setDismissedAnnouncement] = useState<string | null>(null);
 
   // Immediately kick out if the admin blocks or signs out this participant,
-  // and clear local canvas if the admin cleared their draft.
+  // sync admin updates to pseudonym/category, and clear local canvas if cleared.
   const liveVersion = live?.version;
   useEffect(() => {
     if (liveVersion === undefined) return;
@@ -150,6 +212,9 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         if (!m) {
           onUnauthorized();
           return;
+        }
+        if (m.participant.pseudonym !== undefined) {
+          setPseudonym((cur) => (m.participant.pseudonym !== cur ? m.participant.pseudonym : cur));
         }
         if (m.participant.category !== undefined) {
           setCategory((cur) => (m.participant.category !== cur ? m.participant.category : cur));
@@ -224,14 +289,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
 
   // ---------------------------------------------------------- guide & competition gating
   const competitionStarted = !!live && live.challenge.status !== "not-started";
-  if (competitionStarted !== wasCompetitionStarted) {
-    setWasCompetitionStarted(competitionStarted);
-    if (competitionStarted && !category) {
-      setCategoryPromptDismissed(false);
-    }
-  }
   const activeCategory: CategoryId | null = competitionStarted ? category : null;
-  const showCategoryModal = categoryPromptOpen || (competitionStarted && !category && !categoryPromptDismissed);
 
   const g = live?.guide;
   const guideActive = !!g?.active;
@@ -303,7 +361,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   function exportPng() {
     downloadDataUrl(
       gridToPngDataUrl(grid, size, exportScale),
-      `${safeFilename(`${participant.pseudonym}-${submission?.title ?? "pixel-lab"}`)}.png`,
+      `${safeFilename(`${pseudonym ?? "artist"}-${submission?.title ?? "pixel-lab"}`)}.png`,
     );
   }
 
@@ -324,7 +382,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         </div>
         <div className="order-3 flex w-full items-center gap-2 overflow-x-auto pb-0.5 text-sm sm:order-none sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0">
           <span className="badge shrink-0" title="Pseudonym">
-            <PixelIcon name="user" size={12} /> {participant.pseudonym}
+            <PixelIcon name="user" size={12} /> {pseudonym}
           </span>
           <span className="badge hidden shrink-0 !bg-night-3 !text-cream sm:inline-flex" title="Session ID">
             {participant.sessionCode}
@@ -342,7 +400,10 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
               <button
                 type="button"
                 className="btn btn-sm shrink-0 !min-h-8 !bg-sun !text-ink"
-                onClick={() => setCategoryPromptOpen(true)}
+                onClick={() => {
+                  setWizardDemoDoc(null);
+                  setCategoryPromptOpen(true);
+                }}
               >
                 <PixelIcon name="star" size={13} /> Choose category
               </button>
@@ -367,6 +428,24 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           <span className={`badge ${STATUS_STYLE[status]}`} role="status" aria-live="polite">
             {STATUS_LABEL[status]}
           </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={() => setBriefOpen(true)}
+            title="Challenge brief (EN / FR / AR)"
+          >
+            <PixelIcon name="list" size={14} /> {brief.headerButton}
+          </button>
+          {savedDemo && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setDemoModalOpen(true)}
+              title="View, download, or restore your saved warm-up demo art"
+            >
+              <PixelIcon name="gallery" size={14} /> {brief.demoArchive.headerButton}
+            </button>
+          )}
           {live?.galleryOpen && (
             <Link href="/gallery" className="btn btn-sm btn-ghost">
               <PixelIcon name="gallery" size={16} /> Gallery
@@ -377,6 +456,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
             className="btn btn-sm btn-magenta"
             onClick={() => {
               if (!category && (competitionStarted || live?.submissionsOpen)) {
+                setWizardDemoDoc(null);
                 setCategoryPromptOpen(true);
                 setToast("Choose your category first before submitting.");
                 return;
@@ -465,13 +545,20 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
                   />
                 )}
                 {info && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-[3px] border-ink bg-magenta px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820]">
+                  <div
+                    dir={brief.dir}
+                    lang={briefLocale}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-2 border-[3px] border-ink bg-magenta px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820]"
+                  >
                     <PixelIcon name="bolt" size={20} />
                     <div className="min-w-0 flex-1">
-                      <p className="font-pixel font-bold">Constraint: {info.name}</p>
-                      <p className="text-sm">{info.instruction}</p>
+                      <p className="font-pixel font-bold">
+                        {brief.constraintLivePrefix} {brief.constraints[info.id].name}
+                      </p>
+                      <p className="text-sm">{brief.constraints[info.id].instruction}</p>
                       {compliance && <p className="mt-0.5 text-sm font-semibold">⚠ {compliance}</p>}
                     </div>
+                    <BriefLanguageSwitcher locale={briefLocale} onChange={setBriefLocale} compact />
                     {rules.fix && (
                       <button type="button" className="btn btn-sm" onClick={applyFix}>
                         {rules.fix.label}
@@ -578,7 +665,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
                   void downloadCollectorCard({
                     doc: gridToDoc(grid, size),
                     title: submission?.title ?? "My Pixel Art",
-                    pseudonym: participant.pseudonym ?? "Artist",
+                    pseudonym: pseudonym ?? "Artist",
                     category: activeCategory,
                     number: submission?.number ?? null,
                     constraintName: info?.name ?? null,
@@ -609,27 +696,46 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       </main>
 
       {/* ------------------------------------------------ dialogs */}
-      <Modal open={announcementOpen} onClose={() => setSeenAnnouncement(announcementId)} title="Surprise constraint!" icon="bolt" tone="magenta">
+      <Modal
+        open={announcementOpen}
+        onClose={() => setSeenAnnouncement(announcementId)}
+        title={brief.constraintModalTitle}
+        icon="bolt"
+        tone="magenta"
+        dir={brief.dir}
+        lang={briefLocale}
+      >
         {info && (
-          <div className="space-y-4">
-            <p className="pixel-title text-center text-4xl">{info.name}</p>
-            <p className="text-center text-lg leading-relaxed">{info.instruction}</p>
-            <p className="border-2 border-dashed border-ink bg-cream-2 p-3 text-sm">
-              Don&apos;t start over: adapt your drawing. A copy of your work <strong>before the constraint</strong> has been saved for
-              the before/after comparison.
-              {info.kind === "creative" ? " This is a creative instruction: no tool is locked." : ""}
+          <div dir={brief.dir} lang={briefLocale} className="space-y-4">
+            <div className="flex justify-center">
+              <BriefLanguageSwitcher locale={briefLocale} onChange={setBriefLocale} />
+            </div>
+            <p className="pixel-title text-center text-4xl">{brief.constraints[info.id].name}</p>
+            <p className="text-center text-lg leading-relaxed">{brief.constraints[info.id].instruction}</p>
+            <p className="border-2 border-dashed border-ink bg-cream-2 p-3 text-sm leading-relaxed">
+              {brief.constraintAdaptNote}
+              {info.kind === "creative" ? ` ${brief.constraintCreativeNote}` : ""}
             </p>
             <button type="button" className="btn btn-primary w-full" onClick={() => setSeenAnnouncement(announcementId)} autoFocus>
-              Challenge accepted
+              {brief.constraintAccepted}
             </button>
           </div>
         )}
       </Modal>
 
+      <ChallengeBriefModal
+        open={briefOpen}
+        onClose={() => setBriefOpen(false)}
+        durationMin={live?.challenge.durationMin ?? 40}
+        enabledCategories={live?.categories}
+        currentCategory={activeCategory}
+        activeConstraintId={constraint?.id ?? null}
+      />
+
       <SubmitDialog
         open={submitOpen}
         onClose={() => setSubmitOpen(false)}
-        participant={{ ...participant, category: activeCategory }}
+        participant={{ ...participant, pseudonym, category: activeCategory }}
         grid={grid}
         size={size}
         snapshots={submitSnapshots}
@@ -672,22 +778,55 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       />
 
       <CompetitionCategoryModal
-        open={showCategoryModal}
+        open={categoryPromptOpen}
         onClose={() => {
           setCategoryPromptOpen(false);
-          setCategoryPromptDismissed(true);
+          if (live?.challenge.status === "running") {
+            markChallengeWizardSeen(participant.id, live.challenge.startedAt);
+          }
         }}
         enabled={live?.categories}
-        hasWarmupWork={!isEmptyGrid(grid)}
-        onPicked={(picked, wantFresh) => {
+        currentSize={size}
+        demoDoc={wizardDemoDoc}
+        pseudonym={pseudonym ?? "Artist"}
+        onClearCanvas={() => {
+          if (!isEmptyGrid(grid)) {
+            const archived: SavedDemoArt = {
+              doc: gridToDoc(grid, size),
+              layers: storedLayers(doc.state),
+              savedAt: Date.now(),
+              challengeStartedAt: live?.challenge.startedAt ?? null,
+            };
+            writeSavedDemoArt(participant.id, archived);
+            setSavedDemo(archived);
+          }
+          doc.commit({ size, layers: [blankLayer(size, "Layer 1")], active: 0, selection: null });
+          snapshotsRef.current = [];
+          setBefore(null);
+        }}
+        onComplete={(picked, chosenSize) => {
           setCategory(picked);
           setCategoryPromptOpen(false);
-          setCategoryPromptDismissed(true);
-          if (wantFresh) {
-            doc.commit({ size, layers: [blankLayer(size, "Layer 1")], active: 0, selection: null });
+          setWizardDemoDoc(null);
+          if (live?.challenge.status === "running") {
+            markChallengeWizardSeen(participant.id, live.challenge.startedAt);
+          }
+          if (chosenSize !== size) {
+            doc.commit({ size: chosenSize, layers: [blankLayer(chosenSize, "Layer 1")], active: 0, selection: null });
           }
           setToast(`Category: ${KITS[picked].title.replace(" kit", "")} unlocked! Good luck!`);
         }}
+      />
+
+      <DemoArtModal
+        open={demoModalOpen}
+        onClose={() => setDemoModalOpen(false)}
+        demo={savedDemo}
+        pseudonym={pseudonym ?? "Artist"}
+        onRestore={(demo) => {
+          doc.commit(docStateFrom(demo.doc.size, docToGrid(demo.doc), demo.layers));
+        }}
+        onMessage={setToast}
       />
 
       <Modal

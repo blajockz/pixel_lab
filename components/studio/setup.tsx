@@ -2,25 +2,37 @@
 
 import { useState } from "react";
 import { ApiError, updateProfile } from "@/lib/api";
+import { briefCopy } from "@/lib/brief-i18n";
 import { CATEGORIES } from "@/lib/catalog";
 import { useLiveState } from "@/lib/use-live";
 import type { CanvasSize, CategoryId, ParticipantView } from "@/lib/types";
 import { PixelIcon } from "../pixel-icon";
+import { BriefLanguageSwitcher } from "./brief-language-switcher";
+import { useBriefLocale } from "./use-brief-locale";
 
 function StepFrame({
   badge,
   title,
+  headerExtra,
+  dir,
+  lang,
   children,
 }: {
   badge: string;
   title: string;
+  headerExtra?: React.ReactNode;
+  dir?: "ltr" | "rtl";
+  lang?: string;
   children: React.ReactNode;
 }) {
   return (
-    <section className="panel pop-in w-full max-w-2xl" aria-labelledby="step-title">
-      <div className="panel-header">
+    <section dir={dir} lang={lang} className="panel pop-in w-full max-w-2xl" aria-labelledby="step-title">
+      <div className="panel-header flex-wrap">
         <span className="badge !bg-cyan">{badge}</span>
-        <h2 id="step-title">{title}</h2>
+        <h2 id="step-title" className="flex-1">
+          {title}
+        </h2>
+        {headerExtra}
       </div>
       <div className="p-5 sm:p-6">{children}</div>
     </section>
@@ -116,6 +128,8 @@ export function CategoryStep({
   onDone: (p: ParticipantView, size: CanvasSize) => void;
   onBack: () => void;
 }) {
+  const [locale, setLocale] = useBriefLocale();
+  const copy = briefCopy(locale);
   const [category, setCategory] = useState<CategoryId | null>(participant.category);
   const [size, setSize] = useState<CanvasSize>(32);
   const [error, setError] = useState<string | null>(null);
@@ -127,50 +141,60 @@ export function CategoryStep({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!category) {
-      setError("Pick a category to continue.");
+      setError(copy.setup.pickCategoryError);
       return;
     }
     setBusy(true);
     try {
       onDone(await updateProfile({ category }), size);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save. Try again.");
+      setError(err instanceof ApiError ? err.message : copy.setup.saveError);
       setBusy(false);
     }
   }
 
   return (
-    <StepFrame badge="Step 2/2" title="Pick your challenge">
+    <StepFrame
+      badge={copy.setup.stepBadge}
+      title={copy.setup.title}
+      dir={copy.dir}
+      lang={locale}
+      headerExtra={<BriefLanguageSwitcher locale={locale} onChange={setLocale} compact surface="dark" />}
+    >
       <form onSubmit={submit} noValidate className="space-y-5">
         <fieldset>
-          <legend className="label">Category</legend>
+          <legend className="label">{copy.setup.categoryLegend}</legend>
           <div className="grid gap-3 sm:grid-cols-3">
-            {offered.map((c, i) => (
-              <label
-                key={c.id}
-                className="choice !justify-start !p-3 text-left"
-              >
-                <input
-                  type="radio"
-                  name="category"
-                  value={c.id}
-                  className="sr-only"
-                  checked={category === c.id}
-                  onChange={() => {
-                    setCategory(c.id);
-                    setError(null);
-                  }}
-                />
-                <span className="text-lg">
-                  {i + 1}. {c.name}
-                </span>
-              </label>
-            ))}
+            {offered.map((c, i) => {
+              const tr = copy.categories[c.id];
+              return (
+                <label
+                  key={c.id}
+                  className={`choice !flex-col !items-start !justify-start !gap-1 !p-3 ${copy.dir === "rtl" ? "text-right" : "text-left"}`}
+                >
+                  <input
+                    type="radio"
+                    name="category"
+                    value={c.id}
+                    className="sr-only"
+                    checked={category === c.id}
+                    onChange={() => {
+                      setCategory(c.id);
+                      setError(null);
+                    }}
+                  />
+                  <span className="text-lg">
+                    {i + 1}. {tr.name}
+                  </span>
+                  <span className="font-sans text-xs font-normal leading-snug opacity-85">{tr.examples}</span>
+                </label>
+              );
+            })}
           </div>
         </fieldset>
 
         <fieldset>
-          <legend className="label">Canvas size</legend>
+          <legend className="label">{copy.setup.canvasLegend}</legend>
           <div className="grid grid-cols-2 gap-3">
             {([32, 64] as const).map((s) => (
               <label key={s} className="choice">
@@ -181,18 +205,17 @@ export function CategoryStep({
                   checked={size === s}
                   onChange={() => setSize(s)}
                 />
-                {s} × {s}
-                <span className="font-sans text-xs font-normal">{s === 32 ? "recommended" : "more detail"}</span>
+                <span dir="ltr">{s} × {s}</span>
+                <span className="font-sans text-xs font-normal">{copy.canvasSizes[s].badge}</span>
               </label>
             ))}
           </div>
         </fieldset>
 
         <ul className="space-y-1 border-2 border-dashed border-ink bg-cream-2 p-3 text-sm leading-relaxed">
-          <li>• One original artwork, one main subject.</li>
-          <li>• Recommended palette: 4 to 8 colours.</li>
-          <li>• Don&apos;t import someone else&apos;s illustration or sprite.</li>
-          <li>• A surprise constraint will be announced halfway through!</li>
+          {copy.rules.map((rule) => (
+            <li key={rule}>• {rule}</li>
+          ))}
         </ul>
 
         {error && (
@@ -202,10 +225,10 @@ export function CategoryStep({
         )}
         <div className="flex justify-between gap-3">
           <button type="button" className="btn" onClick={onBack}>
-            Back
+            {copy.setup.back}
           </button>
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? "Saving…" : "Start drawing"}
+            {busy ? copy.setup.saving : copy.setup.startDrawing}
             <PixelIcon name="pencil" size={16} />
           </button>
         </div>
