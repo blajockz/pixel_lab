@@ -42,9 +42,16 @@ export function Toolbar({
   const [hovered, setHovered] = useState<ToolId | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
+  const hostBtnRef = useRef<HTMLButtonElement | null>(null);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; fired: boolean; x: number; y: number } | null>(null);
   /** Right button held since it opened the menu: tracks the last hovered sub-tool. */
   const rightDrag = useRef<{ last: ToolId | null } | null>(null);
+
+  // When the host switches tools, gently scroll their highlighted tool into view on the toolbar.
+  useEffect(() => {
+    if (!hostTool) return;
+    hostBtnRef.current?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }, [hostTool]);
 
   const current = (g: ToolGroup) =>
     g.tools.find((t) => t.id === (g.tools.some((x) => x.id === tool) ? tool : groupTool[g.id])) ?? g.tools[0];
@@ -195,6 +202,7 @@ export function Toolbar({
         return (
           <button
             key={g.id}
+            ref={isHostGroup ? hostBtnRef : undefined}
             type="button"
             aria-pressed={active}
             aria-haspopup={multi ? "menu" : undefined}
@@ -245,11 +253,11 @@ export function Toolbar({
             onPointerUp={() => press.current && !press.current.fired && (clearTimeout(press.current.timer), (press.current = null))}
             onPointerCancel={() => press.current && (clearTimeout(press.current.timer), (press.current = null))}
             onPointerLeave={() => press.current && !press.current.fired && (clearTimeout(press.current.timer), (press.current = null))}
-            className={`relative flex min-h-[2.95rem] w-[4rem] shrink-0 select-none flex-col items-center justify-center gap-1 border-[3px] border-ink px-0.5 py-1 text-[0.6rem] font-semibold leading-none transition-transform duration-75 [-webkit-touch-callout:none] ${
+            className={`relative flex min-h-[3.1rem] w-[4rem] shrink-0 select-none flex-col items-center justify-center gap-0.5 border-[3px] border-ink px-0.5 py-1 text-[0.6rem] font-semibold leading-none transition-transform duration-75 [-webkit-touch-callout:none] ${
               active
                 ? "translate-x-[2px] translate-y-[2px] bg-cyan text-ink shadow-[1px_1px_0_#0b0820]"
                 : isHostGroup
-                  ? "bg-sun/95 text-ink hover:-translate-x-px hover:-translate-y-px"
+                  ? "bg-sun text-ink hover:-translate-x-px hover:-translate-y-px"
                   : "bg-cream text-ink shadow-[3px_3px_0_#0b0820] hover:-translate-x-px hover:-translate-y-px"
             } ${isHostGroup ? "host-tool-spotlight" : ""} ${isKit ? "lg:mt-1.5" : ""} ${isKit && !active ? "kit-tint-35" : ""}`}
             // Kit tools wear the category colour (with solid fallback for iOS < 16.2).
@@ -257,21 +265,24 @@ export function Toolbar({
           >
             {isHostGroup && (
               <span
-                className="font-pixel absolute -top-2 left-0.5 z-10 border border-ink bg-magenta px-1 text-[0.5rem] font-bold leading-tight text-ink shadow-[1px_1px_0_#0b0820]"
+                className="font-pixel w-full border-b border-ink bg-magenta px-0.5 py-px text-center text-[0.52rem] font-bold leading-none text-ink"
                 aria-hidden
               >
-                HOST
+                ★ HOST
               </span>
             )}
             {isKit && !isHostGroup && (
-              <span className="font-pixel absolute -top-2 left-0.5 border border-ink bg-ink px-0.5 text-[0.5rem] leading-none text-cream" aria-hidden>
+              <span className="font-pixel absolute top-0 left-0 border-b border-r border-ink bg-ink px-0.5 text-[0.5rem] leading-none text-cream" aria-hidden>
                 KIT
               </span>
             )}
-            <PixelIcon name={displayTool.icon} size={20} />
+            <PixelIcon name={displayTool.icon} size={isHostGroup ? 17 : 20} />
             <span className="max-w-full truncate">{displayTool.label}</span>
             {displayTool.key && (
-              <span className="absolute right-0.5 top-0 font-mono text-[0.55rem] text-muted" aria-hidden>
+              <span
+                className={`absolute right-0.5 font-mono text-[0.55rem] text-muted ${isHostGroup ? "top-3.5" : "top-0"}`}
+                aria-hidden
+              >
                 {displayTool.key}
               </span>
             )}

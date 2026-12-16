@@ -436,4 +436,41 @@ describe("Host live demo telemetry & ordered learning trail", () => {
     assert.equal(parsed.history.length, MAX_DEMO_HISTORY - 1);
     assert.ok(parsed.history.every((e) => e.tool === "pencil" || e.tool === "fill"));
   });
+
+  it("roundtrips embedded _telemetry cleanly alongside or without a PixelDoc", () => {
+    let h: DemoLearningEntry[] = [];
+    h = appendLearningEvent(h, { kind: "tool", tool: "pencil", symmetry: "none", color: "#8b5cff", detail: "1px", at: 10 });
+    h = appendLearningEvent(h, { kind: "tool", tool: "line", symmetry: "none", color: "#8b5cff", detail: "1px", at: 20 });
+    const telemetry = {
+      current: {
+        tool: "line" as const,
+        symmetry: "none" as const,
+        primary: "#8b5cff",
+        secondary: "#ff4fd8",
+        paletteId: "pixel-lab",
+        settings: { brushSize: 1 },
+        detail: "1px",
+        demoStep: { index: 0, total: 7, title: "Block the overall shape of the potion" },
+        updatedAt: 20,
+      },
+      history: h,
+    };
+
+    // Case 1: tool switch before any pixels are drawn ({ _telemetry })
+    const rawOnlyTelemetry: Record<string, unknown> = { _telemetry: telemetry };
+    assert.equal(parsePixelDoc(rawOnlyTelemetry), null);
+    const parsedOnly = parseDemoTelemetry(rawOnlyTelemetry._telemetry);
+    assert.equal(parsedOnly?.current.tool, "line");
+    assert.equal(parsedOnly?.history.length, 2);
+
+    // Case 2: tool switch with an existing PixelDoc ({ ...doc, _telemetry })
+    const g = emptyGrid(32);
+    g[0] = "#8b5cff";
+    const doc = gridToDoc(g, 32);
+    const rawCombined: Record<string, unknown> = { ...doc, _telemetry: telemetry };
+    const cleanDoc = parsePixelDoc(rawCombined);
+    const parsedCombined = parseDemoTelemetry(rawCombined._telemetry);
+    assert.deepEqual(cleanDoc, doc);
+    assert.equal(parsedCombined?.current.tool, "line");
+  });
 });

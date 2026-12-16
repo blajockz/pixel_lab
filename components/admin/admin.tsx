@@ -167,9 +167,26 @@ export function Admin() {
   const snapVersion = useRef(0);
   const [tab, setTab] = useState<Tab>("overview");
   const [ceremonyOpen, setCeremonyOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const live = useLiveState();
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {
+        setToast("Press F11 to enter fullscreen.");
+      });
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     // The session is an httpOnly cookie: ask the server.
@@ -194,7 +211,9 @@ export function Admin() {
           setSnap(next);
           setLastSyncedAt(Date.now());
         } catch (err) {
-          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          // Only a refused session signs out; a ban, a rate limit or a network
+          // hiccup keeps the dashboard open and the next poll retries.
+          if (err instanceof ApiError && err.status === 401) {
             setSignedIn(false);
             setSnap(null);
             return;
@@ -315,10 +334,10 @@ export function Admin() {
   return (
     <div className={`admin-ui grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
       <header
-        className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2"
-        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+        className={`flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 ${fullscreen ? "py-1" : "py-2"}`}
+        style={{ paddingTop: fullscreen ? "0.25rem" : "max(0.5rem, env(safe-area-inset-top))" }}
       >
-        <N7gdLogo className="w-[64px]" />
+        <N7gdLogo className={fullscreen ? "w-[44px]" : "w-[64px]"} />
         <Wordmark size="sm" />
         <span className="badge !bg-magenta">
           <PixelIcon name="shield" size={12} /> Administrator
@@ -333,6 +352,15 @@ export function Admin() {
             onClick={() => setCeremonyOpen(true)}
           >
             <PixelIcon name="star" size={14} /> Podium Ceremony
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-pressed={fullscreen}
+            onClick={toggleFullscreen}
+            title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen mode for projector"}
+          >
+            <PixelIcon name="fit" size={14} /> {fullscreen ? "Exit fullscreen" : "Fullscreen"}
           </button>
           <Link href="/organizer" target="_blank" className="btn btn-sm btn-ghost" title="Open the host panel (you are signed in as host too)">
             <PixelIcon name="star" size={14} /> Host panel
@@ -362,25 +390,27 @@ export function Admin() {
         </div>
       </header>
 
-      <nav
-        className="flex shrink-0 flex-nowrap gap-2 overflow-x-auto border-b-[3px] border-ink bg-night-3/60 px-4 py-2 lg:flex-wrap lg:overflow-visible"
-        aria-label="Admin sections"
-      >
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className="btn btn-sm btn-ghost shrink-0 whitespace-nowrap"
-            aria-pressed={tab === t.id}
-            onClick={() => setTab(t.id)}
-          >
-            <PixelIcon name={t.icon} size={14} /> {t.label}
-            {t.count !== undefined && <span className="text-xs opacity-80">({t.count})</span>}
-          </button>
-        ))}
-      </nav>
+      {!(fullscreen && tab === "guide") && (
+        <nav
+          className="flex shrink-0 flex-nowrap gap-2 overflow-x-auto border-b-[3px] border-ink bg-night-3/60 px-4 py-2 lg:flex-wrap lg:overflow-visible"
+          aria-label="Admin sections"
+        >
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className="btn btn-sm btn-ghost shrink-0 whitespace-nowrap"
+              aria-pressed={tab === t.id}
+              onClick={() => setTab(t.id)}
+            >
+              <PixelIcon name={t.icon} size={14} /> {t.label}
+              {t.count !== undefined && <span className="text-xs opacity-80">({t.count})</span>}
+            </button>
+          ))}
+        </nav>
+      )}
 
-      <main className="flex min-h-0 flex-1 flex-col p-4">
+      <main className={`flex min-h-0 flex-1 flex-col ${fullscreen && tab === "guide" ? "p-2" : "p-4"}`}>
         {tab === "overview" && (
           <OverviewTab snap={viewSnap} blocked={blocked} hidden={hidden} act={act} goTo={setTab} />
         )}

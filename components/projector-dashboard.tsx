@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
 import { getGallery, getOverview, getTeamRole, type Overview } from "@/lib/api";
 import { categoryName, constraintInfo } from "@/lib/catalog";
+import { distinctToolsInOrder } from "@/lib/demo-telemetry";
+import { SYMMETRY_LABEL, toolInfo } from "@/lib/editor/tools";
 import type { GalleryResponse } from "@/lib/types";
 import { formatClock, remainingMs, useLiveState, useNow } from "@/lib/use-live";
 import { Artwork } from "./artwork";
@@ -179,6 +181,57 @@ export function ProjectorDashboard() {
             ★ {live.announcement.text}
           </div>
         )}
+
+        {/* Live host demo tool indicator on the big room screen */}
+        {live?.guide.active && live.guide.telemetry?.current && (() => {
+          const cur = live.guide.telemetry!.current;
+          const activeTool = toolInfo(cur.tool);
+          const toolsInOrder = distinctToolsInOrder(live.guide.telemetry!.history);
+          return (
+            <section
+              aria-label="Live host demo tool"
+              className="flex flex-wrap items-center gap-3 border-[3px] border-ink bg-night-2 px-4 py-3 text-cream shadow-[5px_5px_0_#0b0820]"
+            >
+              <span className="badge !bg-magenta !text-ink">
+                <PixelIcon name="eye" size={14} /> LIVE DEMO
+              </span>
+              <div className="flex flex-wrap items-center gap-2 border-[3px] border-ink bg-sun px-3 py-1 text-ink">
+                <PixelIcon name={activeTool.icon} size={20} />
+                <span className="font-pixel text-xl font-bold">
+                  Host is using: {activeTool.label}
+                  {activeTool.key ? ` (${activeTool.key})` : ""}
+                </span>
+                {cur.detail && <span className="text-sm font-semibold">· {cur.detail}</span>}
+                {cur.symmetry !== "none" && (
+                  <span className="badge !bg-cyan !text-ink">Mirror: {SYMMETRY_LABEL[cur.symmetry]}</span>
+                )}
+                <span className="inline-flex items-center gap-1 border-2 border-ink bg-night px-2 py-0.5 font-mono text-sm font-bold text-cream">
+                  <span className="inline-block h-4 w-4 border border-ink" style={{ background: cur.primary }} aria-hidden />
+                  {cur.primary.toUpperCase()}
+                </span>
+              </div>
+              {toolsInOrder.length > 0 && (
+                <div className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="font-pixel uppercase text-lilac">Tools order:</span>
+                  {toolsInOrder.map((item, idx) => {
+                    const info = toolInfo(item.tool);
+                    const isNow = cur.tool === item.tool;
+                    return (
+                      <span
+                        key={item.tool}
+                        className={`inline-flex items-center gap-1 border-2 border-ink px-2 py-0.5 font-semibold ${
+                          isNow ? "bg-cyan text-ink" : "bg-night-3 text-cream"
+                        }`}
+                      >
+                        {idx + 1}. <PixelIcon name={info.icon} size={12} /> {info.label}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* Hero row: Giant Countdown Clock + Room Progress + Active Constraint */}
         <section className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">

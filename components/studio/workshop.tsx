@@ -36,7 +36,7 @@ import { CanvasSizeDialog } from "./canvas-size-dialog";
 import { CompetitionCategoryModal } from "./category-picker-modal";
 import { ChallengeBriefModal } from "./challenge-brief-modal";
 import { DemoArtModal } from "./demo-art-modal";
-import { DemoLearningPanel, DemoLiveBanner, type HostMatchPayload } from "./demo-color-guide";
+import { DemoLearningPanel, DemoLiveBanner, HostToolCanvasBadge, type HostMatchPayload } from "./demo-color-guide";
 import {
   clearLocalDraft,
   forgetSyncedLocalDraft,
@@ -561,6 +561,11 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           onMessage={setToast}
           category={activeCategory}
           hostTool={g?.active ? (g.telemetry?.current.tool ?? null) : null}
+          canvasOverlay={
+            g?.active && g.telemetry ? (
+              <HostToolCanvasBadge telemetry={g.telemetry} onMatchHost={matchHostTool} />
+            ) : null
+          }
           syncRef={editorSyncRef}
           notice={
             g?.active || info ? (
