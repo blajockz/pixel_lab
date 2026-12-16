@@ -92,6 +92,45 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
     };
   }, []);
 
+  const guidePushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queuedGuidePatch = useRef<Partial<NonNullable<StatePatch["guide"]>> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (guidePushTimer.current) clearTimeout(guidePushTimer.current);
+    };
+  }, []);
+
+  // Coalesce rapid strokes, color picks, and slider drags into at most one DB
+  // write every 1.2 s so a live demo does not flood Supabase Disk IO.
+  const pushGuide = useCallback(
+    (patch: Partial<NonNullable<StatePatch["guide"]>>, opts?: { immediate?: boolean; msg?: string }) => {
+      if (opts?.immediate) {
+        if (guidePushTimer.current) {
+          clearTimeout(guidePushTimer.current);
+          guidePushTimer.current = null;
+        }
+        const merged = { ...(queuedGuidePatch.current ?? {}), ...patch };
+        queuedGuidePatch.current = null;
+        run({ guide: merged }, opts.msg);
+        return;
+      }
+      // When the guide is hidden, don't write strokes/telemetry to the DB;
+      // toggling "Show to participants" on sends the full canvas & trail at once.
+      if (!guideActiveRef.current) return;
+      queuedGuidePatch.current = { ...(queuedGuidePatch.current ?? {}), ...patch };
+      if (!guidePushTimer.current) {
+        guidePushTimer.current = setTimeout(() => {
+          guidePushTimer.current = null;
+          const next = queuedGuidePatch.current;
+          queuedGuidePatch.current = null;
+          if (next) run({ guide: next });
+        }, 1_200);
+      }
+    },
+    [run],
+  );
+
   const publishTelemetry = useCallback(
     (
       snap: EditorDemoSnapshot,
@@ -99,15 +138,16 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
       extraPatch?: Partial<NonNullable<StatePatch["guide"]>>,
       msg?: string,
       demoStepIndex = stepRef.current,
+      immediate = false,
     ) => {
       const current = buildCurrent(snap, demoStepIndex);
       const telemetry: DemoTelemetry = { current, history: nextHistory };
       historyRef.current = nextHistory;
       setHistory(nextHistory);
       setCurrentSnapshot(current);
-      run({ guide: { ...extraPatch, telemetry } }, msg);
+      pushGuide({ ...extraPatch, telemetry }, { immediate: immediate || !!msg, msg });
     },
-    [buildCurrent, run],
+    [buildCurrent, pushGuide],
   );
 
   const recordEvent = useCallback(
@@ -117,12 +157,12 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
       if (!snap) {
         historyRef.current = nextHistory;
         setHistory(nextHistory);
-        if (extraPatch) run({ guide: extraPatch }, msg);
+        if (extraPatch) pushGuide(extraPatch, { immediate: !!msg, msg });
         return;
       }
-      publishTelemetry(snap, nextHistory, extraPatch, msg, demoStepIndex);
+      publishTelemetry(snap, nextHistory, extraPatch, msg, demoStepIndex, !!msg);
     },
-    [publishTelemetry, run],
+    [publishTelemetry, pushGuide],
   );
 
   // Track every tool switch, option change, symmetry toggle, palette change, or colour update.
@@ -216,7 +256,7 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
     const nextDoc = gridToDoc(composite, size);
     const snap = latestSnapRef.current;
     if (!snap) {
-      run({ guide: { doc: nextDoc } });
+      pushGuide({ doc: nextDoc });
       return;
     }
     const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
@@ -230,7 +270,7 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
       settings,
     });
     publishTelemetry(snap, nextHistory, { doc: nextDoc });
-  }, [composite, size, run, publishTelemetry]);
+  }, [composite, size, pushGuide, publishTelemetry]);
 
   const activeToolInfo = currentSnapshot ? toolInfo(currentSnapshot.tool) : null;
   const recentTrail = history.slice(-4);
@@ -365,7 +405,7 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
                     max={60}
                     step={5}
                     value={Math.round(guide.opacity * 100)}
-                    onChange={(e) => run({ guide: { opacity: Number(e.target.value) / 100 } })}
+                    onChange={(e) => pushGuide({ opacity: Number(e.target.value) / 100 })}
                     className="w-full accent-cyan"
                   />
                   <p className="text-xs text-lilac">Recommended: 20 to 40 %.</p>

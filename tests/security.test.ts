@@ -8,7 +8,9 @@ import { cleanText } from "@/lib/validate";
 import { clientIp, isHttps, normalizeIp } from "@/lib/server/net";
 import { HttpError, readJson } from "@/lib/server/core";
 import { route } from "@/lib/server/route";
+import { clearMemoryRateLimits, hitMemory, LIMITS } from "@/lib/server/security";
 import { participantTokenHash } from "@/lib/server/sessions";
+import { AUTOSAVE_INTERVAL_MS } from "@/components/studio/use-autosave";
 import { renderPng, renderPngAsync } from "@/lib/server/png";
 import { buildOpenApiSpec, ESSENTIAL_PAGES } from "@/lib/openapi";
 import { GET as getOpenApi } from "@/app/api/openapi/route";
@@ -274,5 +276,44 @@ test("proxy: scanner probes, page methods, long URLs and developer pages", () =>
     assert.match(csp, /script-src-attr\s'none'/);
     assert.match(csp, /object-src\s'none'/);
     assert.match(csp, /frame-ancestors\s'none'/);
+  });
+});
+
+test("disk-io protections: slower limits, in-memory session limiter, and 10-15 min autosave", () => {
+  // Autosave interval stays inside the requested 10–15 minute range.
+  assert.ok(AUTOSAVE_INTERVAL_MS >= 10 * 60_000 && AUTOSAVE_INTERVAL_MS <= 15 * 60_000);
+
+  // Key session rate limits are strictly slower than before.
+  assert.ok(LIMITS.draft.max <= 15);
+  assert.ok(LIMITS.gallery.max <= 20);
+  assert.ok(LIMITS.vote.max <= 10);
+  assert.ok(LIMITS.host.max <= 180);
+  assert.ok(LIMITS.admin.max <= 180);
+
+  // In-memory rate limiter enforces fixed window + peek without touching Postgres.
+  clearMemoryRateLimits();
+  const t0 = 1_000_000;
+  assert.equal(hitMemory("k1", 2, 60, true, t0).allowed, true);
+  assert.equal(hitMemory("k1", 2, 60, false, t0).allowed, true);
+  assert.equal(hitMemory("k1", 2, 60, false, t0 + 1000).allowed, true);
+  assert.equal(hitMemory("k1", 2, 60, true, t0 + 2000).allowed, false);
+  const blocked = hitMemory("k1", 2, 60, false, t0 + 2000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.hits, 3);
+  assert.ok(blocked.retryAfter > 0 && blocked.retryAfter <= 60);
+  // Window resets cleanly after 60 s.
+  assert.equal(hitMemory("k1", 2, 60, false, t0 + 60_000).allowed, true);
+
+  // Proxy enforces the tighter per-session API ceiling (180/min).
+  withEnv({ TRUST_PROXY: "1", VERCEL: undefined }, () => {
+    const token = "Z".repeat(43);
+    let limited = 0;
+    for (let i = 0; i < 190; i++) {
+      const r = new NextRequest("http://localhost:3000/api/live", {
+        headers: { "x-real-ip": "203.0.113.77", cookie: `pl_sid=${token}` },
+      });
+      if (proxy(r).status === 429) limited++;
+    }
+    assert.ok(limited >= 10, `expected session to be rate-limited after 180 reqs, got ${limited} 429s`);
   });
 });

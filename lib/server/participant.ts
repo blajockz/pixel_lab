@@ -13,10 +13,10 @@ import { rulesFor } from "@/lib/rules";
 import type { CategoryId, Draft, GalleryResponse, ParticipantView, PixelDoc, StoredLayer } from "@/lib/types";
 import { cleanText, parsePixelDoc, parseRegistration } from "@/lib/validate";
 import { check, db, fetchAll, HttpError, isUniqueViolation, readJson } from "./core";
-import { activity, currentEventId, invalidateLive, liveState, refs } from "./event";
+import { activity, currentEventId, invalidateLive, liveState, notifyDataChanged, onLiveInvalidated, refs } from "./event";
 import { storeSubmissionPng } from "./png";
 import { assertUnder, countHit, enforce, LIMITS, recordFailure, securityEvent } from "./security";
-import { openParticipantSession, readTeam, requireParticipant, type ParticipantRow } from "./sessions";
+import { invalidateParticipantSessions, openParticipantSession, readTeam, requireParticipant, type ParticipantRow } from "./sessions";
 
 // ---------------------------------------------------------------- schemas
 
@@ -102,6 +102,7 @@ export async function register(req: NextRequest, ip: string) {
   check({ error }, "register");
   await countHit(LIMITS.registerGlobal, "all");
   await activity("system", `New registration: ${value.fullName}`);
+  notifyDataChanged();
   return { firstName: value.fullName.split(" ")[0] };
 }
 
@@ -162,6 +163,7 @@ export async function access(req: NextRequest, ip: string) {
   const row = { ...user, draft_cleared_at: Number(user.draft_cleared_at) } as ParticipantRow;
   const res = NextResponse.json(await toView(row));
   await openParticipantSession(req, res, row, ip);
+  notifyDataChanged();
   return res;
 }
 
@@ -202,6 +204,17 @@ async function draftOf(userId: string, eventId: string): Promise<Draft | null> {
 
 export async function me(req: NextRequest): Promise<Me> {
   const { user } = await requireParticipant(req);
+  // `?lite=1` is used by the studio's background check to detect kicks,
+  // pseudonym/category edits, and admin draft clears without re-reading
+  // multi-megabyte artworks/layers JSON from Postgres disk.
+  if (req.nextUrl.searchParams.get("lite") === "1") {
+    return {
+      participant: await toView(user),
+      draft: null,
+      draftClearedAt: user.draft_cleared_at,
+      submission: null,
+    };
+  }
   const [participant, draft, sub] = await Promise.all([
     toView(user),
     draftOf(user.id, user.event_id),
@@ -265,6 +278,7 @@ export async function updateProfile(req: NextRequest, ip: string) {
       "update submission category",
     );
   }
+  invalidateParticipantSessions(user.id);
   invalidateLive();
   return toView({ ...data, draft_cleared_at: Number(data.draft_cleared_at) } as ParticipantRow);
 }
@@ -277,6 +291,9 @@ const draftSchema = z.strictObject({
   before: z.strictObject({ doc: pixelDocSchema, announcementId: uuid }).nullable().optional(),
   layers: z.array(layerSchema).max(16).nullable().optional(),
 });
+
+const savedBeforeKeys = new Set<string>();
+const MAX_SAVED_BEFORE_KEYS = 10_000;
 
 export async function saveDraft(req: NextRequest, ip: string) {
   const { user, sessionId } = await requireParticipant(req);
@@ -331,26 +348,33 @@ export async function saveDraft(req: NextRequest, ip: string) {
   }
 
   // "Before constraint" snapshot: kept once per announcement of this event.
+  // Skip repeated lookups/unique-conflict inserts once stored for this artwork+announcement.
   if (input.before && artwork) {
-    const { data: ec } = check(
-      await db()
-        .from("event_constraints")
-        .select("id")
-        .eq("id", input.before.announcementId)
-        .eq("event_id", user.event_id)
-        .maybeSingle(),
-      "find constraint announcement",
-    );
-    if (ec) {
-      const { error } = await db().from("artwork_versions").insert({
-        artwork_id: artwork.id,
-        version_type: "before_constraint",
-        event_constraint_id: ec.id,
-        pixel_data: input.before.doc,
-      });
-      if (error && !isUniqueViolation(error)) check({ error }, "before snapshot");
+    const beforeKey = `${artwork.id}:${input.before.announcementId}`;
+    if (!savedBeforeKeys.has(beforeKey)) {
+      const { data: ec } = check(
+        await db()
+          .from("event_constraints")
+          .select("id")
+          .eq("id", input.before.announcementId)
+          .eq("event_id", user.event_id)
+          .maybeSingle(),
+        "find constraint announcement",
+      );
+      if (ec) {
+        const { error } = await db().from("artwork_versions").insert({
+          artwork_id: artwork.id,
+          version_type: "before_constraint",
+          event_constraint_id: ec.id,
+          pixel_data: input.before.doc,
+        });
+        if (error && !isUniqueViolation(error)) check({ error }, "before snapshot");
+        if (savedBeforeKeys.size >= MAX_SAVED_BEFORE_KEYS) savedBeforeKeys.clear();
+        savedBeforeKeys.add(beforeKey);
+      }
     }
   }
+  notifyDataChanged();
   return { updatedAt: Number(artwork!.client_updated_at) };
 }
 
@@ -463,6 +487,69 @@ export async function submit(req: NextRequest, ip: string) {
 
 // ---------------------------------------------------------------- gallery
 
+type RawGallerySub = {
+  id: string;
+  user_id: string;
+  gallery_number: number;
+  title: string;
+  category_id: string | null;
+  pixel_data: unknown;
+  before_pixel_data: unknown;
+  constraint_id: string | null;
+  hidden: boolean;
+  user: { pseudonym: string | null };
+};
+type RawGalleryVote = { voter_id: string; submission_id: string };
+type GalleryCacheEntry = { eventId: string; subs: RawGallerySub[]; votes: RawGalleryVote[]; at: number };
+
+// Shared 5 s gallery cache + single-flight dedup: prevents a room of voters
+// from triggering 100 simultaneous full-table scans of submissions pixel_data.
+const GALLERY_CACHE_TTL_MS = 5_000;
+let galleryCache: GalleryCacheEntry | null = null;
+let galleryLoading: { promise: Promise<GalleryCacheEntry>; gen: number } | null = null;
+let galleryGen = 0;
+
+onLiveInvalidated(() => {
+  galleryCache = null;
+  galleryGen++;
+  savedBeforeKeys.clear();
+});
+
+async function loadGalleryData(eventId: string): Promise<GalleryCacheEntry> {
+  if (galleryCache && galleryCache.eventId === eventId && Date.now() - galleryCache.at < GALLERY_CACHE_TTL_MS) {
+    return galleryCache;
+  }
+  if (galleryLoading && galleryLoading.gen === galleryGen) return galleryLoading.promise;
+  const gen = galleryGen;
+  const promise = Promise.all([
+    fetchAll<RawGallerySub>(
+      (from, to) =>
+        db()
+          .from("submissions")
+          .select("id, user_id, gallery_number, title, category_id, pixel_data, before_pixel_data, constraint_id, hidden, user:users!inner(pseudonym)")
+          .eq("event_id", eventId)
+          .order("gallery_number")
+          .range(from, to) as PromiseLike<{ data: never[] | null; error: { message: string; code?: string } | null }>,
+      "gallery",
+    ),
+    fetchAll<RawGalleryVote>(
+      (from, to) => db().from("votes").select("voter_id, submission_id").eq("event_id", eventId).range(from, to),
+      "votes",
+    ),
+  ]).then(([subs, votes]) => {
+    const entry: GalleryCacheEntry = { eventId, subs, votes, at: Date.now() };
+    if (gen === galleryGen) galleryCache = entry;
+    return entry;
+  });
+  const loading = { promise, gen };
+  galleryLoading = loading;
+  promise.then(
+    () => { if (galleryLoading === loading) galleryLoading = null; },
+    () => { if (galleryLoading === loading) galleryLoading = null; },
+  );
+  return promise;
+}
+
 export async function gallery(req: NextRequest, ip: string): Promise<GalleryResponse> {
   // The team view (hidden artworks, unrevealed awards) only when asked for.
   const asTeam = req.nextUrl.searchParams.get("as") === "team";
@@ -475,34 +562,7 @@ export async function gallery(req: NextRequest, ip: string): Promise<GalleryResp
   if (!state.galleryOpen && !team) throw new HttpError(409, "The gallery is not open yet.");
 
   const eventId = await currentEventId();
-  const r = await refs();
-  const [subs, votes] = await Promise.all([
-    fetchAll<{
-      id: string;
-      user_id: string;
-      gallery_number: number;
-      title: string;
-      category_id: string | null;
-      pixel_data: unknown;
-      before_pixel_data: unknown;
-      constraint_id: string | null;
-      hidden: boolean;
-      user: { pseudonym: string | null };
-    }>(
-      (from, to) =>
-        db()
-          .from("submissions")
-          .select("id, user_id, gallery_number, title, category_id, pixel_data, before_pixel_data, constraint_id, hidden, user:users!inner(pseudonym)")
-          .eq("event_id", eventId)
-          .order("gallery_number")
-          .range(from, to) as PromiseLike<{ data: never[] | null; error: { message: string; code?: string } | null }>,
-      "gallery",
-    ),
-    fetchAll<{ voter_id: string; submission_id: string }>(
-      (from, to) => db().from("votes").select("voter_id, submission_id").eq("event_id", eventId).range(from, to),
-      "votes",
-    ),
-  ]);
+  const [r, { subs, votes }] = await Promise.all([refs(), loadGalleryData(eventId)]);
 
   const entries = subs
     .filter((s) => team || !s.hidden)

@@ -462,12 +462,16 @@ export function Organizer() {
     });
   }, []);
 
+  // Poll overview every 15 s (only while visible) and when switching tabs.
+  // Avoids re-fetching all submissions on every speaker guide stroke.
   useEffect(() => {
     if (!signedIn) return;
     refresh();
-    const id = setInterval(refresh, 3000);
+    const id = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 15_000);
     return () => clearInterval(id);
-  }, [signedIn, refresh, state?.version]);
+  }, [signedIn, refresh, tab]);
 
   const run = useCallback((patch: StatePatch, msg?: string) => {
     patchState(patch).then(

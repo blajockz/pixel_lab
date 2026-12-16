@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { getGallery, getOverview, getTeamRole, type Overview } from "@/lib/api";
 import { categoryName, constraintInfo } from "@/lib/catalog";
@@ -51,22 +51,32 @@ export function ProjectorDashboard() {
     return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
+  // Throttle projector overview/gallery fetches to at most once every 10 s so
+  // rapid votes or live guide strokes don't re-fetch every artwork continuously.
   const version = live?.version;
+  const lastProjectorFetch = useRef(0);
   useEffect(() => {
     let alive = true;
-    if (isTeam) {
-      Promise.all([getOverview().catch(() => null), getGallery(true).catch(() => null)]).then(([ov, gal]) => {
-        if (!alive) return;
-        if (ov) setOverview(ov);
-        if (gal) setGallery(gal);
-      });
-    } else if (live?.galleryOpen) {
-      getGallery(false)
-        .then((gal) => alive && setGallery(gal))
-        .catch(() => {});
-    }
+    const runFetch = () => {
+      lastProjectorFetch.current = Date.now();
+      if (isTeam) {
+        Promise.all([getOverview().catch(() => null), getGallery(true).catch(() => null)]).then(([ov, gal]) => {
+          if (!alive) return;
+          if (ov) setOverview(ov);
+          if (gal) setGallery(gal);
+        });
+      } else if (live?.galleryOpen) {
+        getGallery(false)
+          .then((gal) => alive && setGallery(gal))
+          .catch(() => {});
+      }
+    };
+    const elapsed = Date.now() - lastProjectorFetch.current;
+    const delay = lastProjectorFetch.current === 0 || elapsed >= 10_000 ? 0 : 10_000 - elapsed;
+    const t = setTimeout(runFetch, delay);
     return () => {
       alive = false;
+      clearTimeout(t);
     };
   }, [isTeam, version, live?.galleryOpen]);
 

@@ -163,6 +163,16 @@ export async function getMe(): Promise<Me | null> {
   }
 }
 
+/** Lightweight session/profile/clear check (skips heavy draft & submission reads). */
+export async function getMeLite(): Promise<Me | null> {
+  try {
+    return await request<Me>("GET", "/api/me?lite=1");
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return null;
+    throw err;
+  }
+}
+
 export async function updateProfile(patch: { pseudonym?: string; category?: CategoryId }): Promise<ParticipantView> {
   return request("PATCH", "/api/me", patch);
 }
@@ -220,11 +230,16 @@ function publish(state: EventState) {
   for (const l of live.listeners) l(state);
 }
 
+function withJitter(baseMs: number): number {
+  // ±10% jitter prevents all browsers in the room from polling in lockstep.
+  return Math.round(baseMs * (0.9 + Math.random() * 0.2));
+}
+
 function pollDelay() {
-  if (live.failures) return Math.min(15_000, 1500 * 2 ** Math.min(live.failures, 4));
-  if (typeof document !== "undefined" && document.hidden) return 6000;
-  // The speaker guide streams: poll faster while it is shown.
-  return live.state?.guide.active ? 1000 : 1500;
+  if (live.failures) return Math.min(30_000, 3_000 * 2 ** Math.min(live.failures, 4));
+  if (typeof document !== "undefined" && document.hidden) return 20_000;
+  // Poll every 3 s while the speaker guide is live, 5 s otherwise.
+  return withJitter(live.state?.guide.active ? 3_000 : 5_000);
 }
 
 function schedule(ms = pollDelay()) {

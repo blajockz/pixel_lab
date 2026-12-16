@@ -8,11 +8,11 @@ import { CATEGORIES } from "@/lib/catalog";
 import type { CategoryId } from "@/lib/types";
 import { cleanText, parsePixelDoc, parseRegistration } from "@/lib/validate";
 import { check, db, fetchAll, HttpError, ipIsTrusted, isUniqueViolation, normalizeIp, readJson } from "./core";
-import { activity, currentEventId, invalidateLive, liveState, refs } from "./event";
+import { activity, currentEventId, invalidateLive, liveState, onDataChanged, onLiveInvalidated, refs } from "./event";
 import { clearFeedback, deleteFeedback, feedbackCount } from "./feedback";
 import { storeSubmissionPng, sweepOrphanPngs } from "./png";
-import { banIp, enforce, isExempt, LIMITS, unbanIp, unbanUser } from "./security";
-import { requireAdmin } from "./sessions";
+import { banIp, clearMemoryRateLimits, enforce, isExempt, LIMITS, onSecurityChanged, unbanIp, unbanUser } from "./security";
+import { invalidateParticipantSessions, invalidateTeamSessions, requireAdmin } from "./sessions";
 import { FACTORY_PINS, ONLINE_WINDOW_S } from "./team";
 
 const ms = (t: string | null) => (t ? new Date(t).getTime() : 0);
@@ -55,170 +55,201 @@ type SubRow = {
   compliance: string | null;
 };
 
+const SNAPSHOT_CACHE_TTL_MS = 3_000;
+let snapshotCache: { data: AdminSnapshot; at: number } | null = null;
+let snapshotLoading: { promise: Promise<AdminSnapshot>; gen: number } | null = null;
+let snapshotGen = 0;
+
+function invalidateSnapshot() {
+  snapshotCache = null;
+  snapshotGen++;
+}
+onLiveInvalidated(invalidateSnapshot);
+onDataChanged(invalidateSnapshot);
+onSecurityChanged(invalidateSnapshot);
+
+async function loadSnapshot(): Promise<AdminSnapshot> {
+  if (snapshotCache && Date.now() - snapshotCache.at < SNAPSHOT_CACHE_TTL_MS) return snapshotCache.data;
+  if (snapshotLoading && snapshotLoading.gen === snapshotGen) return snapshotLoading.promise;
+  const gen = snapshotGen;
+  const promise = (async (): Promise<AdminSnapshot> => {
+    const [eventId, r] = await Promise.all([currentEventId(), refs()]);
+    const [state, regs, users, drafts, subs, votes, audit, bans, events, hosts, feedbackTotal, addresses] = await Promise.all([
+      liveState(true),
+      fetchAll<RegRow>(
+        (from, to) => db().from("registrations").select("*").eq("event_id", eventId).order("created_at", { ascending: false }).range(from, to),
+        "registrations",
+      ),
+      fetchAll<UserRow>(
+        (from, to) =>
+          db().from("users").select("id, session_code, pseudonym, category_id, registration_id, created_at, last_seen_at").eq("event_id", eventId).range(from, to),
+        "users",
+      ),
+      db().rpc("admin_draft_summaries", { p_event_id: eventId }),
+      fetchAll<SubRow>(
+        (from, to) => db().from("submissions").select("*").eq("event_id", eventId).order("gallery_number").range(from, to),
+        "submissions",
+      ),
+      fetchAll<{ voter_id: string; submission_id: string }>(
+        (from, to) => db().from("votes").select("voter_id, submission_id").eq("event_id", eventId).range(from, to),
+        "votes",
+      ),
+      db().from("activity_log").select("created_at, actor, action").eq("event_id", eventId).order("created_at", { ascending: false }).limit(400),
+      db().from("ip_bans").select("*").gt("banned_until", new Date().toISOString()).order("created_at", { ascending: false }),
+      db().from("security_events").select("*").order("created_at", { ascending: false }).limit(200),
+      db().from("team_sessions").select("id", { count: "exact", head: true }).eq("role", "host").is("revoked_at", null).gt("expires_at", new Date().toISOString()),
+      feedbackCount(),
+      // Who checked in from which address: the dashboard shows names, not IPs.
+      fetchAll<{ user_id: string; ip: string }>(
+        (from, to) => db().from("sessions").select("user_id, ip").eq("event_id", eventId).not("ip", "is", null).range(from, to),
+        "session addresses",
+      ),
+    ]);
+    for (const [res, what] of [
+      [drafts, "drafts"],
+      [audit, "audit"],
+      [bans, "bans"],
+      [events, "security events"],
+      [hosts, "host sessions"],
+    ] as const) check(res, what);
+
+    const regById = new Map(regs.map((x) => [x.id, x]));
+    const namesByIp = new Map<string, Set<string>>();
+    const userIndex = new Map(users.map((u) => [u.id, u]));
+    for (const a of addresses) {
+      const u = userIndex.get(a.user_id);
+      if (!u) continue;
+      const key = normalizeIp(a.ip);
+      if (!namesByIp.has(key)) namesByIp.set(key, new Set());
+      namesByIp.get(key)!.add(u.pseudonym ?? `#${u.session_code}`);
+    }
+    const peopleAt = (addr: string | null) => (addr ? [...(namesByIp.get(normalizeIp(addr)) ?? [])].sort() : []);
+    const userById = new Map(users.map((u) => [u.id, u]));
+    const userByReg = new Map(users.map((u) => [u.registration_id, u]));
+    const draftByUser = new Map(
+      (drafts.data as { user_id: string; pixel_data: unknown; client_updated_at: number; layer_count: number }[]).map((d) => [d.user_id, d]),
+    );
+    const subById = new Map(subs.map((s) => [s.id, s]));
+    const subByUser = new Map(subs.map((s) => [s.user_id, s]));
+    const voteByUser = new Map(votes.map((v) => [v.voter_id, v.submission_id]));
+    const counts = new Map<string, number>();
+    for (const v of votes) counts.set(v.submission_id, (counts.get(v.submission_id) ?? 0) + 1);
+    const onlineSince = Date.now() - ONLINE_WINDOW_S * 1000;
+    const slug = (id: string | null) => (id ? (r.categorySlug.get(id) ?? null) : null);
+
+    const participants = users.map((u) => {
+      const reg = regById.get(u.registration_id);
+      const d = draftByUser.get(u.id);
+      const doc = d ? parsePixelDoc(d.pixel_data) : null;
+      const voted = voteByUser.get(u.id);
+      return {
+        id: u.id,
+        sessionCode: u.session_code,
+        pseudonym: u.pseudonym,
+        category: slug(u.category_id),
+        registrationId: u.registration_id,
+        fullName: reg?.full_name ?? "(deleted registration)",
+        phone: reg?.phone ?? "",
+        field: reg?.field ?? "",
+        academicYear: reg?.academic_year ?? "",
+        affiliation: reg?.affiliation ?? ("intern" as const),
+        school: reg?.school ?? null,
+        blocked: !!reg?.blocked,
+        online: ms(u.last_seen_at) > onlineSince,
+        createdAt: u.created_at,
+        draft: doc ? { doc, updatedAt: Number(d!.client_updated_at), pixels: doc.data.filter((k) => k > 0).length, layers: d!.layer_count } : null,
+        submissionNumber: subByUser.get(u.id)?.gallery_number ?? null,
+        votedFor: voted ? (subById.get(voted)?.gallery_number ?? null) : null,
+      };
+    });
+
+    const data: AdminSnapshot = {
+      state,
+      online: participants.filter((p) => p.online).length,
+      registrations: regs.map((x) => {
+        const u = userByReg.get(x.id);
+        return {
+          id: x.id,
+          fullName: x.full_name,
+          phone: x.phone,
+          field: x.field,
+          academicYear: x.academic_year,
+          affiliation: x.affiliation,
+          school: x.school,
+          createdAt: x.created_at,
+          blocked: x.blocked,
+          participantId: u?.id ?? null,
+          checkedIn: !!u,
+          pseudonym: u?.pseudonym ?? null,
+          category: u ? slug(u.category_id) : null,
+          online: u ? ms(u.last_seen_at) > onlineSince : false,
+        };
+      }),
+      participants,
+      submissions: subs.flatMap((s) => {
+        const doc = parsePixelDoc(s.pixel_data);
+        if (!doc) return [];
+        const u = userById.get(s.user_id);
+        return [
+          {
+            id: s.id,
+            participantId: s.user_id,
+            number: s.gallery_number,
+            title: s.title,
+            pseudonym: u?.pseudonym ?? "—",
+            category: (slug(s.category_id) ?? "objects") as CategoryId,
+            doc,
+            before: s.before_pixel_data ? parsePixelDoc(s.before_pixel_data) : null,
+            constraintId: s.constraint_id ? (r.constraintSlug.get(s.constraint_id) ?? null) : null,
+            submittedAt: s.submitted_at,
+            hidden: s.hidden,
+            votes: counts.get(s.id) ?? 0,
+            fullName: (u && regById.get(u.registration_id)?.full_name) ?? "—",
+            compliance: s.compliance,
+          },
+        ];
+      }),
+      votes: votes.map((v) => {
+        const s = subById.get(v.submission_id);
+        return {
+          voterId: v.voter_id,
+          voter: userById.get(v.voter_id)?.pseudonym ?? "—",
+          submissionId: v.submission_id,
+          number: s?.gallery_number ?? null,
+          title: s?.title ?? "(deleted)",
+        };
+      }),
+      audit: audit.data!.map((a) => ({ at: ms(a.created_at), actor: a.actor as AuditEntry["actor"], action: a.action })),
+      security: {
+        bans: bans.data!.map((b) => ({
+          ip: b.ip,
+          reason: b.reason,
+          bannedUntil: ms(b.banned_until),
+          createdBy: b.created_by,
+          participant: b.user_id ? { id: b.user_id, label: b.label ?? "—" } : null,
+          people: peopleAt(b.ip),
+        })),
+        events: events.data!.map((e) => ({ id: e.id, ip: e.ip, kind: e.kind, detail: e.detail, at: ms(e.created_at), people: peopleAt(e.ip) })),
+        hostSessions: hosts.count ?? 0,
+      },
+      feedbackCount: feedbackTotal,
+    };
+    if (gen === snapshotGen) snapshotCache = { data, at: Date.now() };
+    return data;
+  })();
+  const loading = { promise, gen };
+  snapshotLoading = loading;
+  promise.then(
+    () => { if (snapshotLoading === loading) snapshotLoading = null; },
+    () => { if (snapshotLoading === loading) snapshotLoading = null; },
+  );
+  return promise;
+}
+
 export async function snapshot(req: NextRequest, ip: string): Promise<AdminSnapshot> {
   const team = await requireAdmin(req);
   await enforce(LIMITS.admin, team.id, ip);
-  const [eventId, r] = await Promise.all([currentEventId(), refs()]);
-  const [state, regs, users, drafts, subs, votes, audit, bans, events, hosts, feedbackTotal, addresses] = await Promise.all([
-    liveState(true),
-    fetchAll<RegRow>(
-      (from, to) => db().from("registrations").select("*").eq("event_id", eventId).order("created_at", { ascending: false }).range(from, to),
-      "registrations",
-    ),
-    fetchAll<UserRow>(
-      (from, to) =>
-        db().from("users").select("id, session_code, pseudonym, category_id, registration_id, created_at, last_seen_at").eq("event_id", eventId).range(from, to),
-      "users",
-    ),
-    db().rpc("admin_draft_summaries", { p_event_id: eventId }),
-    fetchAll<SubRow>(
-      (from, to) => db().from("submissions").select("*").eq("event_id", eventId).order("gallery_number").range(from, to),
-      "submissions",
-    ),
-    fetchAll<{ voter_id: string; submission_id: string }>(
-      (from, to) => db().from("votes").select("voter_id, submission_id").eq("event_id", eventId).range(from, to),
-      "votes",
-    ),
-    db().from("activity_log").select("created_at, actor, action").eq("event_id", eventId).order("created_at", { ascending: false }).limit(400),
-    db().from("ip_bans").select("*").gt("banned_until", new Date().toISOString()).order("created_at", { ascending: false }),
-    db().from("security_events").select("*").order("created_at", { ascending: false }).limit(200),
-    db().from("team_sessions").select("id", { count: "exact", head: true }).eq("role", "host").is("revoked_at", null).gt("expires_at", new Date().toISOString()),
-    feedbackCount(),
-    // Who checked in from which address: the dashboard shows names, not IPs.
-    fetchAll<{ user_id: string; ip: string }>(
-      (from, to) => db().from("sessions").select("user_id, ip").eq("event_id", eventId).not("ip", "is", null).range(from, to),
-      "session addresses",
-    ),
-  ]);
-  for (const [res, what] of [
-    [drafts, "drafts"],
-    [audit, "audit"],
-    [bans, "bans"],
-    [events, "security events"],
-    [hosts, "host sessions"],
-  ] as const) check(res, what);
-
-  const regById = new Map(regs.map((x) => [x.id, x]));
-  const namesByIp = new Map<string, Set<string>>();
-  const userIndex = new Map(users.map((u) => [u.id, u]));
-  for (const a of addresses) {
-    const u = userIndex.get(a.user_id);
-    if (!u) continue;
-    const key = normalizeIp(a.ip);
-    if (!namesByIp.has(key)) namesByIp.set(key, new Set());
-    namesByIp.get(key)!.add(u.pseudonym ?? `#${u.session_code}`);
-  }
-  const peopleAt = (addr: string | null) => (addr ? [...(namesByIp.get(normalizeIp(addr)) ?? [])].sort() : []);
-  const userById = new Map(users.map((u) => [u.id, u]));
-  const userByReg = new Map(users.map((u) => [u.registration_id, u]));
-  const draftByUser = new Map(
-    (drafts.data as { user_id: string; pixel_data: unknown; client_updated_at: number; layer_count: number }[]).map((d) => [d.user_id, d]),
-  );
-  const subById = new Map(subs.map((s) => [s.id, s]));
-  const subByUser = new Map(subs.map((s) => [s.user_id, s]));
-  const voteByUser = new Map(votes.map((v) => [v.voter_id, v.submission_id]));
-  const counts = new Map<string, number>();
-  for (const v of votes) counts.set(v.submission_id, (counts.get(v.submission_id) ?? 0) + 1);
-  const onlineSince = Date.now() - ONLINE_WINDOW_S * 1000;
-  const slug = (id: string | null) => (id ? (r.categorySlug.get(id) ?? null) : null);
-
-  const participants = users.map((u) => {
-    const reg = regById.get(u.registration_id);
-    const d = draftByUser.get(u.id);
-    const doc = d ? parsePixelDoc(d.pixel_data) : null;
-    const voted = voteByUser.get(u.id);
-    return {
-      id: u.id,
-      sessionCode: u.session_code,
-      pseudonym: u.pseudonym,
-      category: slug(u.category_id),
-      registrationId: u.registration_id,
-      fullName: reg?.full_name ?? "(deleted registration)",
-      phone: reg?.phone ?? "",
-      field: reg?.field ?? "",
-      academicYear: reg?.academic_year ?? "",
-      affiliation: reg?.affiliation ?? ("intern" as const),
-      school: reg?.school ?? null,
-      blocked: !!reg?.blocked,
-      online: ms(u.last_seen_at) > onlineSince,
-      createdAt: u.created_at,
-      draft: doc ? { doc, updatedAt: Number(d!.client_updated_at), pixels: doc.data.filter((k) => k > 0).length, layers: d!.layer_count } : null,
-      submissionNumber: subByUser.get(u.id)?.gallery_number ?? null,
-      votedFor: voted ? (subById.get(voted)?.gallery_number ?? null) : null,
-    };
-  });
-
-  return {
-    state,
-    online: participants.filter((p) => p.online).length,
-    registrations: regs.map((x) => {
-      const u = userByReg.get(x.id);
-      return {
-        id: x.id,
-        fullName: x.full_name,
-        phone: x.phone,
-        field: x.field,
-        academicYear: x.academic_year,
-        affiliation: x.affiliation,
-        school: x.school,
-        createdAt: x.created_at,
-        blocked: x.blocked,
-        participantId: u?.id ?? null,
-        checkedIn: !!u,
-        pseudonym: u?.pseudonym ?? null,
-        category: u ? slug(u.category_id) : null,
-        online: u ? ms(u.last_seen_at) > onlineSince : false,
-      };
-    }),
-    participants,
-    submissions: subs.flatMap((s) => {
-      const doc = parsePixelDoc(s.pixel_data);
-      if (!doc) return [];
-      const u = userById.get(s.user_id);
-      return [
-        {
-          id: s.id,
-          participantId: s.user_id,
-          number: s.gallery_number,
-          title: s.title,
-          pseudonym: u?.pseudonym ?? "—",
-          category: (slug(s.category_id) ?? "objects") as CategoryId,
-          doc,
-          before: s.before_pixel_data ? parsePixelDoc(s.before_pixel_data) : null,
-          constraintId: s.constraint_id ? (r.constraintSlug.get(s.constraint_id) ?? null) : null,
-          submittedAt: s.submitted_at,
-          hidden: s.hidden,
-          votes: counts.get(s.id) ?? 0,
-          fullName: (u && regById.get(u.registration_id)?.full_name) ?? "—",
-          compliance: s.compliance,
-        },
-      ];
-    }),
-    votes: votes.map((v) => {
-      const s = subById.get(v.submission_id);
-      return {
-        voterId: v.voter_id,
-        voter: userById.get(v.voter_id)?.pseudonym ?? "—",
-        submissionId: v.submission_id,
-        number: s?.gallery_number ?? null,
-        title: s?.title ?? "(deleted)",
-      };
-    }),
-    audit: audit.data!.map((a) => ({ at: ms(a.created_at), actor: a.actor as AuditEntry["actor"], action: a.action })),
-    security: {
-      bans: bans.data!.map((b) => ({
-        ip: b.ip,
-        reason: b.reason,
-        bannedUntil: ms(b.banned_until),
-        createdBy: b.created_by,
-        participant: b.user_id ? { id: b.user_id, label: b.label ?? "—" } : null,
-        people: peopleAt(b.ip),
-      })),
-      events: events.data!.map((e) => ({ id: e.id, ip: e.ip, kind: e.kind, detail: e.detail, at: ms(e.created_at), people: peopleAt(e.ip) })),
-      hostSessions: hosts.count ?? 0,
-    },
-    feedbackCount: feedbackTotal,
-  };
+  return loadSnapshot();
 }
 
 // ---------------------------------------------------------------- actions
@@ -572,6 +603,7 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
     }
     case "reset-all":
       check(await db().rpc("admin_wipe", { p_event_id: eventId }), "wipe");
+      clearMemoryRateLimits();
       await log("Platform fully reset");
       await sweepOrphanPngs();
       break;
@@ -588,6 +620,7 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
     }
     case "ban-user": {
       const result = await banUser(eventId, body.participantId as string, body.minutes as number, cleanText(body.reason, 200), ip);
+      invalidateParticipantSessions(body.participantId as string);
       invalidateLive();
       return result;
     }
@@ -608,6 +641,8 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
       break;
     }
   }
+  invalidateParticipantSessions();
+  invalidateTeamSessions();
   invalidateLive();
   return { ok: true };
 }
@@ -779,6 +814,8 @@ export async function importBackup(req: NextRequest, ip: string) {
     console.error("[restore]", error.message);
     throw new HttpError(400, "This backup could not be restored. Is it a Pixel Lab backup from this version?");
   }
+  invalidateParticipantSessions();
+  invalidateTeamSessions();
   invalidateLive();
   // Files are not part of the backup: render the PNGs again.
   const subs = await fetchAll<{ id: string; gallery_number: number; pixel_data: unknown }>(

@@ -5,9 +5,10 @@ import { route } from "@/lib/server/route";
 import { participantTokenHash } from "@/lib/server/sessions";
 
 // Presence: a participant polling this endpoint is "online". Written at
-// most every 10 s per session to spare the database.
+// most every 90 s per session (matching ONLINE_WINDOW_S = 180 s) to spare
+// database Disk IO during live events.
 const lastTouch = new Map<string, number>();
-const TOUCH_EVERY_MS = 10_000;
+const TOUCH_EVERY_MS = 90_000;
 const MAX_TOUCH_ENTRIES = 10_000;
 
 function touch(hash: string) {

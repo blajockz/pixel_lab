@@ -16,12 +16,13 @@ const SWEEP_INTERVAL_MS = 10_000;
 let lastSweep = 0;
 
 // One venue = many participants behind the same public IP (NAT), so the
-// per-IP ceiling is high; each session also has its own, lower ceiling.
+// per-IP ceiling stays generous enough for a shared Wi-Fi room while each
+// session is throttled much more strictly to protect database Disk IO.
 const LIMITS = {
-  apiPerSession: 600,
-  // ~50 devices polling (≈1/s) and autosaving (≈1/s) ≈ 6000/min: keep a wide margin.
-  apiPerIp: 30000,
-  pagesPerIp: 6000,
+  apiPerSession: 180,
+  // ~100 devices polling every 3–5s + occasional actions ≈ 2,000/min: keep headroom without allowing floods.
+  apiPerIp: 9000,
+  pagesPerIp: 2000,
 };
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
