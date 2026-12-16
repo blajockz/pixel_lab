@@ -13,7 +13,7 @@ import { clearFeedback, deleteFeedback, feedbackCount } from "./feedback";
 import { storeSubmissionPng, sweepOrphanPngs } from "./png";
 import { banIp, enforce, isExempt, LIMITS, unbanIp, unbanUser } from "./security";
 import { requireAdmin } from "./sessions";
-import { ONLINE_WINDOW_S } from "./team";
+import { FACTORY_PINS, ONLINE_WINDOW_S } from "./team";
 
 const ms = (t: string | null) => (t ? new Date(t).getTime() : 0);
 
@@ -226,7 +226,24 @@ export async function snapshot(req: NextRequest, ip: string): Promise<AdminSnaps
 const id = z.string().uuid();
 const category = z.enum(CATEGORIES.map((c) => c.id) as [CategoryId, ...CategoryId[]]);
 const none = z.object({}).strict();
-const pinRule = z.string().regex(/^\d{4,10}$/, "The PIN must be 4 to 10 digits.");
+// Long enough that guessing from many addresses at once stays hopeless
+// (sign-in failures are limited per IP; there is no global lockout, so an
+// attacker cannot lock the team out either).
+const pinFor = (min: number) =>
+  z
+    .string()
+    .regex(new RegExp(`^\\d{${min},12}$`), `The PIN must be ${min} to 12 digits.`)
+    .refine((p) => !FACTORY_PINS.has(p), "This PIN is public (it ships with the app): choose another one.")
+    .refine((p) => !/^(\d)\1+$/.test(p) && !"01234567890123".includes(p) && !"98765432109876".includes(p), "Too easy to guess: avoid repeated or consecutive digits.");
+const hostPinRule = pinFor(6);
+const adminPinRule = pinFor(8);
+
+/** The new PIN, or a 400 that says what is wrong with it. */
+function newPin(rule: z.ZodType<string>, raw: string): string {
+  const r = rule.safeParse(raw.trim());
+  if (!r.success) throw new HttpError(400, r.error.issues[0]?.message ?? "Invalid PIN.", { pin: r.error.issues[0]?.message ?? "Invalid PIN." });
+  return r.data;
+}
 
 const schemas = {
   "save-registration": z.strictObject({ id: id.nullable(), body: z.record(z.string(), z.unknown()) }),
@@ -249,8 +266,8 @@ const schemas = {
     })
     .strict(),
   announce: z.strictObject({ text: z.string().max(240).nullable() }),
-  "set-host-pin": z.strictObject({ pin: pinRule }),
-  "set-admin-pin": z.strictObject({ currentPin: z.string().min(1).max(20), pin: pinRule }),
+  "set-host-pin": z.strictObject({ pin: z.string().max(20) }),
+  "set-admin-pin": z.strictObject({ currentPin: z.string().min(1).max(20), pin: z.string().max(20) }),
   "sign-out-hosts": none,
   "reset-event": none,
   "reset-all": none,
@@ -512,11 +529,12 @@ export async function adminAction(req: NextRequest, ip: string, action: string) 
       return { ok: true, state };
     }
     case "set-host-pin":
-      check(await db().rpc("set_team_pin", { p_role: "host", p_pin: body.pin as string }), "host pin");
+      check(await db().rpc("set_team_pin", { p_role: "host", p_pin: newPin(hostPinRule, body.pin as string) }), "host pin");
       await log("Host PIN changed");
       break;
     case "set-admin-pin": {
-      const { currentPin, pin } = body as { currentPin: string; pin: string };
+      const { currentPin, pin: rawPin } = body as { currentPin: string; pin: string };
+      const pin = newPin(adminPinRule, rawPin);
       const { data: ok } = check(await db().rpc("verify_team_pin", { p_role: "admin", p_pin: currentPin.trim() }), "verify current admin pin");
       if (ok !== true) throw new HttpError(401, "Current administrator PIN is incorrect.");
       check(await db().rpc("set_team_pin", { p_role: "admin", p_pin: pin }), "admin pin");

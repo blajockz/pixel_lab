@@ -15,6 +15,13 @@ import { closeTeamSession, openTeamSession, readTeam, requireHost, type TeamSess
 
 // ---------------------------------------------------------------- sign-in
 
+/** PINs shipped in the migrations (public in the repository). */
+export const FACTORY_PINS = new Set(["945610", "561789"]);
+
+/** Online (Vercel), or when asked, the factory PINs are refused. Local servers keep them for tests. */
+export const refuseFactoryPins = () =>
+  (process.env.VERCEL === "1" || process.env.REFUSE_FACTORY_PINS === "1") && process.env.ALLOW_FACTORY_PINS !== "1";
+
 const signInSchema = z.strictObject({ role: z.enum(["host", "admin"]), pin: z.string().max(20) });
 
 export async function teamSignIn(req: NextRequest, ip: string) {
@@ -23,6 +30,15 @@ export async function teamSignIn(req: NextRequest, ip: string) {
   // Lock out per IP only — never globally across all IPs (prevents lockout DoS).
   await assertUnder(LIMITS.pinFailuresIp, ip, ip, locked);
   const { data: ok } = check(await db().rpc("verify_team_pin", { p_role: role, p_pin: pin.trim() }), "verify pin");
+  if (ok === true && refuseFactoryPins() && FACTORY_PINS.has(pin.trim())) {
+    // The factory PINs are written in the source code and the migrations:
+    // anyone could read them. Online, they never open a session.
+    await securityEvent(ip, "factory-pin", role);
+    throw new HttpError(
+      403,
+      "This is the factory PIN, which is public. Set a new PIN in the database first (see README › Security).",
+    );
+  }
   if (ok !== true) {
     await recordFailure(LIMITS.pinFailuresIp, ip, ip);
     await recordGlobalAlert(LIMITS.pinFailuresRoleAlert, role, ip, "pin-flood");
