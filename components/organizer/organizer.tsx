@@ -426,8 +426,25 @@ export function Organizer() {
   const [tab, setTab] = useState<Tab>("guide");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [ceremonyOpen, setCeremonyOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const state = useLiveState();
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {
+        setToast("Press F11 to enter fullscreen.");
+      });
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
 
   const ceremonyGallery = useMemo(
     () => (overview && state ? galleryFromOverview(overview, state) : null),
@@ -476,10 +493,10 @@ export function Organizer() {
     // The guide editor fills exactly one screen (like the studio), so the canvas fits.
     <div className={`grid-bg flex min-h-dvh flex-col ${tab === "guide" ? "lg:h-dvh" : ""}`}>
       <header
-        className="flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 py-2"
-        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+        className={`flex flex-wrap items-center gap-3 border-b-4 border-ink bg-night-2 px-4 ${fullscreen ? "py-1" : "py-2"}`}
+        style={{ paddingTop: fullscreen ? "0.25rem" : "max(0.5rem, env(safe-area-inset-top))" }}
       >
-        <N7gdLogo className="w-[64px]" />
+        <N7gdLogo className={fullscreen ? "w-[44px]" : "w-[64px]"} />
         <Wordmark size="sm" />
         <span className="badge !bg-sun">Organizer</span>
         <nav className="ml-auto flex flex-wrap gap-2" aria-label="Sections">
@@ -503,6 +520,15 @@ export function Organizer() {
           >
             <PixelIcon name="star" size={14} /> Podium Ceremony
           </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            aria-pressed={fullscreen}
+            onClick={toggleFullscreen}
+            title={fullscreen ? "Exit fullscreen (Esc)" : "Fullscreen mode for projector"}
+          >
+            <PixelIcon name="fit" size={14} /> {fullscreen ? "Exit fullscreen" : "Fullscreen"}
+          </button>
           <Link href="/projector" target="_blank" className="btn btn-sm btn-cyan" title="Open live room projector screen">
             <PixelIcon name="clock" size={14} /> Live screen
           </Link>
@@ -521,7 +547,7 @@ export function Organizer() {
         </nav>
       </header>
 
-      <main className="flex min-h-0 flex-1 flex-col p-4">
+      <main className={`flex min-h-0 flex-1 flex-col ${fullscreen && tab === "guide" ? "p-2" : "p-4"}`}>
         {!state ? null : tab === "guide" ? (
           <GuidePanel state={state} run={run} />
         ) : overview ? (
