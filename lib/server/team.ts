@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import type { Overview, StatePatch, TeamRole } from "@/lib/api-types";
 import { CONSTRAINTS } from "@/lib/catalog";
+import { parseDemoTelemetry } from "@/lib/demo-telemetry";
 import type { CategoryId, ConstraintId, EventState } from "@/lib/types";
 import { parsePixelDoc } from "@/lib/validate";
 import { check, db, fetchAll, HttpError, readJson } from "./core";
@@ -52,6 +53,15 @@ const actorOf = (s: TeamSession) => (s.role === "admin" ? "admin" : "host") as "
 
 const constraintIds = CONSTRAINTS.map((c) => c.id) as [ConstraintId, ...ConstraintId[]];
 
+const demoTelemetrySchema = z.unknown().transform((v, ctx) => {
+  const parsed = parseDemoTelemetry(v);
+  if (!parsed) {
+    ctx.addIssue({ code: "custom", message: "Invalid demo telemetry." });
+    return z.NEVER;
+  }
+  return parsed;
+});
+
 const patchSchema = z
   .object({
     challenge: z
@@ -68,6 +78,7 @@ const patchSchema = z
         color: z.enum(["cyan", "magenta"]).optional(),
         opacity: z.number().min(0.05).max(0.9).optional(),
         doc: pixelDocSchema.nullable().optional(),
+        telemetry: demoTelemetrySchema.nullable().optional(),
       })
       .strict()
       .optional(),
@@ -163,14 +174,50 @@ export async function patchState(req: NextRequest, ip: string): Promise<EventSta
   }
   if (Object.keys(ev).length) check(await db().from("events").update(ev).eq("id", eventId), "update event");
 
+  // When resetting back to warm-up, clear categories for participants who haven't submitted yet
+  // so everyone gets a fresh category selection pop-up when the challenge starts.
+  if (patch.challenge?.action === "reset") {
+    const { data: submitted } = check(
+      await db().from("submissions").select("user_id").eq("event_id", eventId),
+      "submitted users for reset",
+    );
+    const keepIds = [...new Set((submitted ?? []).map((s) => s.user_id).filter(Boolean))];
+    const q = db().from("users").update({ category_id: null }).eq("event_id", eventId);
+    check(await (keepIds.length ? q.not("id", "in", `(${keepIds.join(",")})`) : q), "reset participant categories");
+  }
+
   if (patch.guide) {
     const g = patch.guide;
     const row: Record<string, unknown> = { event_id: eventId };
     if (g.active !== undefined) row.is_active = g.active;
     if (g.color) row.color = g.color;
     if (g.opacity !== undefined) row.opacity = Math.round(g.opacity * 100) / 100;
-    // A cleared guide is stored as an empty array (the column is NOT NULL).
-    if (g.doc !== undefined) row.guide_data = g.doc ?? [];
+    if (g.doc !== undefined || g.telemetry !== undefined) {
+      let existingObj: Record<string, unknown> | null = null;
+      if (g.doc === undefined || g.telemetry === undefined) {
+        const { data: existing } = check(
+          await db().from("demo_guides").select("guide_data").eq("event_id", eventId).maybeSingle(),
+          "read existing guide",
+        );
+        if (existing?.guide_data && typeof existing.guide_data === "object" && !Array.isArray(existing.guide_data)) {
+          existingObj = existing.guide_data as Record<string, unknown>;
+        }
+      }
+      const nextDoc = g.doc !== undefined ? g.doc : existingObj ? parsePixelDoc(existingObj) : null;
+      const nextTelemetry =
+        g.telemetry !== undefined ? g.telemetry : existingObj ? parseDemoTelemetry(existingObj._telemetry) : null;
+
+      if (nextDoc && nextTelemetry) {
+        row.guide_data = { ...nextDoc, _telemetry: nextTelemetry };
+      } else if (nextDoc) {
+        row.guide_data = nextDoc;
+      } else if (nextTelemetry) {
+        row.guide_data = { _telemetry: nextTelemetry };
+      } else {
+        // A cleared guide is stored as an empty array (the column is NOT NULL).
+        row.guide_data = [];
+      }
+    }
     check(await db().from("demo_guides").upsert(row, { onConflict: "event_id" }), "guide");
     // Drawing updates stream continuously: only the settings are logged.
     if (g.active !== undefined) logs.push(`Speaker guide ${g.active ? "shown" : "hidden"}`);

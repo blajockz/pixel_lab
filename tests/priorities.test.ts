@@ -11,6 +11,16 @@ import { BRIEF_COPY, BRIEF_LOCALES, briefCopy, isRtlLocale } from "@/lib/brief-i
 import { CATEGORIES, CONSTRAINTS } from "@/lib/catalog";
 import { shuffleForVoter } from "@/lib/gallery-order";
 import { diffLatestDemoStroke, extractDemoColors, formatPositionsSummary } from "@/lib/demo-colors";
+import {
+  appendLearningEvent,
+  describeLearningEntry,
+  distinctToolsInOrder,
+  MAX_DEMO_HISTORY,
+  parseDemoTelemetry,
+  summarizeToolSettings,
+  type DemoLearningEntry,
+} from "@/lib/demo-telemetry";
+import { DEFAULT_OPTIONS } from "@/lib/editor/tools";
 import { emptyGrid, gridToDoc } from "@/lib/pixels";
 import { buildCeremonySlides, galleryFromOverview } from "@/lib/podium";
 import {
@@ -164,6 +174,9 @@ describe("Challenge brief EN / FR / AR translations", () => {
       }
       assert.ok(copy.competitionModal.downloadDemoPng.length > 0);
       assert.ok(copy.competitionModal.clearAndContinue.length > 0);
+      assert.ok(copy.competitionModal.lockWarning.length > 0);
+      assert.ok(copy.categoriesHiddenNote.length > 0);
+      assert.ok(copy.categoryLockedNote.length > 0);
       assert.ok(copy.demoArchive.restoreToCanvas.length > 0);
       for (const con of CONSTRAINTS) {
         assert.ok(copy.constraints[con.id]?.name.length > 0, `${locale} missing constraint ${con.id} name`);
@@ -335,5 +348,92 @@ describe("Challenge transition: demo art archive & once-per-challenge wizard fla
     } finally {
       Object.defineProperty(globalThis, "localStorage", { configurable: true, value: prevStorage });
     }
+  });
+});
+
+describe("Host live demo telemetry & ordered learning trail", () => {
+  it("summarizes tool-specific settings concisely for learners", () => {
+    const pencil = summarizeToolSettings("pencil", { ...DEFAULT_OPTIONS, brushSize: 2, brushShape: "circle", pixelPerfect: true });
+    assert.equal(pencil.detail, "2px · Round · Pixel-perfect");
+    assert.equal(pencil.settings.brushSize, 2);
+    assert.equal(pencil.settings.pixelPerfect, true);
+
+    const circle = summarizeToolSettings("circle", { ...DEFAULT_OPTIONS, filled: true });
+    assert.equal(circle.detail, "1px · Filled");
+
+    const shade = summarizeToolSettings("shade", { ...DEFAULT_OPTIONS, shadeMode: "lighten" });
+    assert.equal(shade.detail, "1px · Lighten");
+
+    const fill = summarizeToolSettings("fill", { ...DEFAULT_OPTIONS, contiguous: false, tolerance: 20 });
+    assert.equal(fill.detail, "All matching · Tol 20");
+  });
+
+  it("records tools, symmetry, colours, and actions in chronological learning order while coalescing repeated strokes", () => {
+    let h: DemoLearningEntry[] = [];
+    h = appendLearningEvent(h, { kind: "tool", tool: "pencil", symmetry: "none", color: "#140f2b", detail: "1px", at: 100 });
+    // Consecutive identical stroke coalesces into uses = 2 instead of spamming duplicates.
+    h = appendLearningEvent(h, { kind: "tool", tool: "pencil", symmetry: "none", color: "#140f2b", detail: "1px", at: 200 });
+    assert.equal(h.length, 1);
+    assert.equal(h[0].uses, 2);
+    assert.equal(h[0].seq, 1);
+
+    h = appendLearningEvent(h, { kind: "symmetry", symmetry: "vertical", at: 300 });
+    h = appendLearningEvent(h, { kind: "tool", tool: "circle", symmetry: "vertical", color: "#8b5cff", detail: "1px · Outline", at: 400 });
+    h = appendLearningEvent(h, { kind: "tool", tool: "fill", symmetry: "vertical", color: "#3ee8ff", detail: "Contiguous", at: 500 });
+    h = appendLearningEvent(h, { kind: "action", action: "outline", color: "#140f2b", detail: "#140F2B", at: 600 });
+    h = appendLearningEvent(h, { kind: "tool", tool: "pencil", symmetry: "vertical", color: "#ffffff", detail: "1px", at: 700 });
+
+    assert.deepEqual(
+      h.map((e) => `${e.seq}:${e.kind}:${e.tool ?? e.action ?? e.symmetry}`),
+      ["1:tool:pencil", "2:symmetry:vertical", "3:tool:circle", "4:tool:fill", "5:action:outline", "6:tool:pencil"],
+    );
+
+    const tools = distinctToolsInOrder(h);
+    assert.deepEqual(
+      tools.map((t) => `${t.tool}@${t.firstSeq}(${t.totalUses})`),
+      ["pencil@1(3)", "circle@3(1)", "fill@4(1)"],
+    );
+
+    const described = describeLearningEntry(h[3]);
+    assert.equal(described.title, "Fill");
+    assert.equal(described.shortcut, "G");
+    assert.ok(described.subtitle.includes("#3EE8FF"));
+  });
+
+  it("validates untrusted DemoTelemetry payloads and enforces MAX_DEMO_HISTORY", () => {
+    assert.equal(parseDemoTelemetry(null), null);
+    assert.equal(parseDemoTelemetry({ current: { tool: "not-a-tool" }, history: [] }), null);
+
+    const oversized = Array.from({ length: MAX_DEMO_HISTORY + 15 }, (_, i) => ({
+      seq: i + 1,
+      kind: "tool",
+      tool: i % 2 === 0 ? "pencil" : "fill",
+      color: "#8B5CFF",
+      uses: 1,
+      at: 1000 + i,
+    }));
+
+    const parsed = parseDemoTelemetry({
+      current: {
+        tool: "shade",
+        symmetry: "vertical",
+        primary: "#FF4FD8",
+        secondary: "#FFFFFF",
+        paletteId: "pixel-lab",
+        settings: { brushSize: 3, shadeMode: "darken" },
+        detail: "3px · Darken",
+        demoStep: { index: 3, total: 7, title: "Add shadows" },
+        updatedAt: 5000,
+      },
+      history: [...oversized, { seq: 999, kind: "tool", tool: "invalid-tool" }],
+    });
+
+    assert.ok(parsed);
+    assert.equal(parsed.current.tool, "shade");
+    assert.equal(parsed.current.primary, "#ff4fd8");
+    assert.equal(parsed.current.demoStep?.title, "Add shadows");
+    // Invalid entry dropped, total capped at MAX_DEMO_HISTORY.
+    assert.equal(parsed.history.length, MAX_DEMO_HISTORY - 1);
+    assert.ok(parsed.history.every((e) => e.tool === "pencil" || e.tool === "fill"));
   });
 });

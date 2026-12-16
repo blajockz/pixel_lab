@@ -311,12 +311,7 @@ export function Artworks({
             <button
               type="button"
               className="btn !bg-sun !text-ink w-full"
-              disabled={ceremonyGallery.entries.length === 0}
-              title={
-                ceremonyGallery.entries.length > 0
-                  ? "Launch the Podium Ceremony animation (Audience 3rd → 1st, Jury Picks, 3-Winners Finale)"
-                  : "Waiting for at least one visible submission"
-              }
+              title="Launch the Podium Ceremony animation (Audience 3rd → 1st, Jury Picks, 3-Winners Finale)"
               onClick={launchPodium}
             >
               <PixelIcon name="star" size={16} /> Launch Podium Ceremony
@@ -475,7 +470,7 @@ export function Organizer() {
     { id: "artworks", label: `Artworks${overview ? ` (${overview.submissions.length})` : ""}`, icon: "gallery" },
   ];
 
-  const canLaunchPodium = !!ceremonyGallery && ceremonyGallery.entries.length > 0;
+  const canLaunchPodium = !!ceremonyGallery;
 
   return (
     // The guide editor fills exactly one screen (like the studio), so the canvas fits.
@@ -503,11 +498,7 @@ export function Organizer() {
             type="button"
             className="btn btn-sm !bg-sun !text-ink"
             disabled={!canLaunchPodium}
-            title={
-              canLaunchPodium
-                ? "Launch full-screen Podium Ceremony animation"
-                : "Waiting for at least one visible submission"
-            }
+            title="Launch full-screen Podium Ceremony animation"
             onClick={() => setCeremonyOpen(true)}
           >
             <PixelIcon name="star" size={14} /> Podium Ceremony

@@ -3,9 +3,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StatePatch } from "@/lib/api";
 import { DEFAULT_PALETTE } from "@/lib/catalog";
+import {
+  appendLearningEvent,
+  describeLearningEntry,
+  summarizeToolSettings,
+  type DemoCurrentState,
+  type DemoEditorAction,
+  type DemoEventInput,
+  type DemoLearningEntry,
+  type DemoLessonStep,
+  type DemoTelemetry,
+} from "@/lib/demo-telemetry";
+import { SYMMETRY_LABEL, toolInfo } from "@/lib/editor/tools";
 import { docToGrid, emptyGrid, gridToDoc, isEmptyGrid } from "@/lib/pixels";
 import type { EventState } from "@/lib/types";
-import { Editor } from "../editor/editor";
+import { Editor, type EditorDemoSnapshot } from "../editor/editor";
 import { Panel } from "../editor/parts";
 import { blankLayer, docStateFrom, useDocument } from "../editor/use-document";
 import { PixelIcon } from "../pixel-icon";
@@ -21,10 +33,14 @@ const DEMO_STEPS = [
   "Show the PNG export",
 ];
 
+function lessonStepAt(index: number): DemoLessonStep {
+  return { index, total: DEMO_STEPS.length, title: DEMO_STEPS[index] ?? DEMO_STEPS[0] };
+}
+
 /**
  * The speaker draws here with the full studio editor. Every change of the
- * flattened drawing is sent to participants, where it appears as a
- * translucent cyan or magenta layer they cannot edit.
+ * flattened drawing AND every tool, setting, symmetry, palette, canvas action,
+ * and lesson step is broadcast live to participants in chronological learning order.
  */
 export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePatch, msg?: string) => void }) {
   const guide = state.guide;
@@ -33,21 +49,179 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
   );
   const doc = useDocument(initial);
   const { composite, size } = doc;
-  const [primary, setPrimary] = useState(DEFAULT_PALETTE[2]);
-  const [secondary, setSecondary] = useState(DEFAULT_PALETTE[4]);
+  const [primary, setPrimary] = useState(guide.telemetry?.current.primary ?? DEFAULT_PALETTE[2]);
+  const [secondary, setSecondary] = useState(guide.telemetry?.current.secondary ?? DEFAULT_PALETTE[4]);
   const [toast, setToast] = useState<string | null>(null);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState<number>(guide.telemetry?.current.demoStep?.index ?? 0);
   const canUse = useCallback(() => null, []);
 
-  // Publish every change (strokes, shapes, undo/redo, layers, clear).
+  // Live host telemetry state (current tool/settings + ordered learning history).
+  const [history, setHistory] = useState<DemoLearningEntry[]>(() => guide.telemetry?.history ?? []);
+  const historyRef = useRef<DemoLearningEntry[]>(history);
+  const stepRef = useRef<number>(step);
+  const latestSnapRef = useRef<EditorDemoSnapshot | null>(null);
+  const prevSnapRef = useRef<EditorDemoSnapshot | null>(null);
+  const [currentSnapshot, setCurrentSnapshot] = useState<DemoCurrentState | null>(() => guide.telemetry?.current ?? null);
+
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
+
+  const buildCurrent = useCallback((snap: EditorDemoSnapshot, demoStepIndex = stepRef.current): DemoCurrentState => {
+    const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
+    return {
+      tool: snap.tool,
+      symmetry: snap.symmetry,
+      primary: snap.primary.toLowerCase(),
+      secondary: snap.secondary.toLowerCase(),
+      paletteId: snap.preset,
+      settings,
+      detail,
+      demoStep: lessonStepAt(demoStepIndex),
+      updatedAt: Date.now(),
+    };
+  }, []);
+
+  const publishTelemetry = useCallback(
+    (
+      snap: EditorDemoSnapshot,
+      nextHistory: DemoLearningEntry[],
+      extraPatch?: Partial<NonNullable<StatePatch["guide"]>>,
+      msg?: string,
+      demoStepIndex = stepRef.current,
+    ) => {
+      const current = buildCurrent(snap, demoStepIndex);
+      const telemetry: DemoTelemetry = { current, history: nextHistory };
+      historyRef.current = nextHistory;
+      setHistory(nextHistory);
+      setCurrentSnapshot(current);
+      run({ guide: { ...extraPatch, telemetry } }, msg);
+    },
+    [buildCurrent, run],
+  );
+
+  const recordEvent = useCallback(
+    (event: DemoEventInput, extraPatch?: Partial<NonNullable<StatePatch["guide"]>>, msg?: string, demoStepIndex = stepRef.current) => {
+      const snap = latestSnapRef.current;
+      const nextHistory = appendLearningEvent(historyRef.current, event);
+      if (!snap) {
+        historyRef.current = nextHistory;
+        setHistory(nextHistory);
+        if (extraPatch) run({ guide: extraPatch }, msg);
+        return;
+      }
+      publishTelemetry(snap, nextHistory, extraPatch, msg, demoStepIndex);
+    },
+    [publishTelemetry, run],
+  );
+
+  // Track every tool switch, option change, symmetry toggle, palette change, or colour update.
+  const handleDemoStateChange = useCallback(
+    (snap: EditorDemoSnapshot) => {
+      const prev = prevSnapRef.current;
+      latestSnapRef.current = snap;
+      prevSnapRef.current = snap;
+
+      const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
+
+      // Initial mount: seed current state without spamming an extra history entry if one already exists.
+      if (!prev) {
+        const current = buildCurrent(snap);
+        setCurrentSnapshot(current);
+        if (historyRef.current.length === 0) {
+          const seeded = appendLearningEvent([], {
+            kind: "tool",
+            tool: snap.tool,
+            symmetry: snap.symmetry,
+            color: snap.primary,
+            secondaryColor: snap.secondary,
+            detail,
+            settings,
+          });
+          historyRef.current = seeded;
+          setHistory(seeded);
+        }
+        return;
+      }
+
+      const prevSummary = summarizeToolSettings(prev.tool, prev.options);
+      let nextHistory = historyRef.current;
+      let shouldPublish = false;
+
+      if (snap.symmetry !== prev.symmetry) {
+        nextHistory = appendLearningEvent(nextHistory, { kind: "symmetry", symmetry: snap.symmetry });
+        shouldPublish = true;
+      }
+      if (snap.preset !== prev.preset) {
+        nextHistory = appendLearningEvent(nextHistory, { kind: "palette", paletteId: snap.preset });
+        shouldPublish = true;
+      }
+      if (snap.tool !== prev.tool || detail !== prevSummary.detail) {
+        nextHistory = appendLearningEvent(nextHistory, {
+          kind: "tool",
+          tool: snap.tool,
+          symmetry: snap.symmetry,
+          color: snap.primary,
+          secondaryColor: snap.secondary,
+          detail,
+          settings,
+        });
+        shouldPublish = true;
+      } else if (snap.primary !== prev.primary || snap.secondary !== prev.secondary) {
+        // Update live current colour right away so participants see colour picks immediately.
+        shouldPublish = true;
+      }
+
+      if (shouldPublish) {
+        publishTelemetry(snap, nextHistory);
+      }
+    },
+    [buildCurrent, publishTelemetry],
+  );
+
+  const handleDemoAction = useCallback(
+    (action: DemoEditorAction, detail?: string) => {
+      recordEvent({
+        kind: "action",
+        action,
+        color: action === "outline" ? latestSnapRef.current?.primary : undefined,
+        detail,
+      });
+    },
+    [recordEvent],
+  );
+
+  // Publish every canvas change together with the active tool + colour step in learning order.
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
-    run({ guide: { doc: gridToDoc(composite, size) } });
-  }, [composite, size, run]);
+    const nextDoc = gridToDoc(composite, size);
+    const snap = latestSnapRef.current;
+    if (!snap) {
+      run({ guide: { doc: nextDoc } });
+      return;
+    }
+    const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
+    const nextHistory = appendLearningEvent(historyRef.current, {
+      kind: "tool",
+      tool: snap.tool,
+      symmetry: snap.symmetry,
+      color: snap.primary,
+      secondaryColor: snap.secondary,
+      detail,
+      settings,
+    });
+    publishTelemetry(snap, nextHistory, { doc: nextDoc });
+  }, [composite, size, run, publishTelemetry]);
+
+  const activeToolInfo = currentSnapshot ? toolInfo(currentSnapshot.tool) : null;
+  const recentTrail = history.slice(-4);
 
   return (
     <>
@@ -59,17 +233,75 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
         onSecondary={setSecondary}
         restrictedPalette={null}
         canUse={canUse}
+        onDemoStateChange={handleDemoStateChange}
+        onDemoAction={handleDemoAction}
         onMessage={setToast}
         notice={
           <div
-            className={`flex flex-wrap items-center gap-2 border-[3px] border-ink px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820] ${
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 border-[3px] border-ink px-3 py-2 text-ink shadow-[4px_4px_0_#0b0820] ${
               guide.active ? (guide.color === "cyan" ? "bg-cyan" : "bg-magenta") : "bg-cream-2"
             }`}
           >
-            <PixelIcon name={guide.active ? "eye" : "eyeOff"} size={18} />
-            <span className="font-pixel font-bold">
-              {guide.active ? "Live: participants see this canvas" : "Guide is off: participants don't see this canvas"}
-            </span>
+            <div className="flex items-center gap-2">
+              <PixelIcon name={guide.active ? "eye" : "eyeOff"} size={18} />
+              <span className="font-pixel font-bold">
+                {guide.active ? "Live: participants see canvas & tools" : "Guide is off: participants don't see this demo"}
+              </span>
+            </div>
+
+            {activeToolInfo && currentSnapshot && (
+              <div className="flex flex-wrap items-center gap-1.5 border-2 border-ink bg-cream px-2 py-0.5 text-xs font-semibold text-ink">
+                <PixelIcon name={activeToolInfo.icon} size={13} />
+                <span className="font-pixel">
+                  {activeToolInfo.label}
+                  {activeToolInfo.key ? ` (${activeToolInfo.key})` : ""}
+                </span>
+                {currentSnapshot.detail && <span className="text-muted">· {currentSnapshot.detail}</span>}
+                {currentSnapshot.symmetry !== "none" && (
+                  <span className="badge !bg-sun !py-0 !text-[0.65rem]">Mirror: {SYMMETRY_LABEL[currentSnapshot.symmetry]}</span>
+                )}
+                <span
+                  className="inline-block h-3.5 w-3.5 border border-ink"
+                  style={{ background: currentSnapshot.primary }}
+                  aria-hidden
+                />
+                <span className="font-mono text-[0.7rem]">{currentSnapshot.primary.toUpperCase()}</span>
+              </div>
+            )}
+
+            <div className="ml-auto flex items-center gap-2">
+              <span className="badge !bg-night-3 !text-cream">
+                {history.length} learning step{history.length === 1 ? "" : "s"}
+              </span>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm !min-h-7 !px-2 !text-xs"
+                  title="Clear the recorded learning trail so participants see a fresh step #1"
+                  onClick={() => {
+                    const snap = latestSnapRef.current;
+                    if (snap) {
+                      const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
+                      const fresh = appendLearningEvent([], {
+                        kind: "tool",
+                        tool: snap.tool,
+                        symmetry: snap.symmetry,
+                        color: snap.primary,
+                        secondaryColor: snap.secondary,
+                        detail,
+                        settings,
+                      });
+                      publishTelemetry(snap, fresh, undefined, "Learning trail reset");
+                    } else {
+                      setHistory([]);
+                      run({ guide: { telemetry: null } }, "Learning trail reset");
+                    }
+                  }}
+                >
+                  Reset trail
+                </button>
+              )}
+            </div>
           </div>
         }
         leftPanels={
@@ -78,7 +310,19 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
               <div className="space-y-3">
                 <Switch
                   checked={guide.active}
-                  onChange={(v) => run({ guide: { active: v } }, v ? "Guide started" : "Guide stopped")}
+                  onChange={(v) => {
+                    const snap = latestSnapRef.current;
+                    if (v && snap) {
+                      publishTelemetry(
+                        snap,
+                        historyRef.current,
+                        { active: true, doc: gridToDoc(composite, size) },
+                        "Guide started — participants see your tools & canvas live",
+                      );
+                    } else {
+                      run({ guide: { active: v } }, v ? "Guide started" : "Guide stopped");
+                    }
+                  }}
                   label="Show to participants"
                 />
                 <div>
@@ -125,6 +369,7 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
                         if (s === size) return;
                         if (!isEmptyGrid(composite) && !window.confirm("Start a new demo canvas? The current one is cleared (undo restores it).")) return;
                         doc.commit({ size: s, layers: [blankLayer(s, "Layer 1")], active: 0, selection: null });
+                        recordEvent({ kind: "action", action: "canvas-size", detail: `${s}×${s}` });
                       }}
                     >
                       {s}×{s}
@@ -135,7 +380,10 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
                   type="button"
                   className="btn btn-sm btn-ghost w-full"
                   disabled={isEmptyGrid(composite)}
-                  onClick={() => doc.commit((s) => ({ layers: s.layers.map((l) => ({ ...l, grid: emptyGrid(s.size) })), selection: null }))}
+                  onClick={() => {
+                    doc.commit((s) => ({ layers: s.layers.map((l) => ({ ...l, grid: emptyGrid(s.size) })), selection: null }));
+                    recordEvent({ kind: "action", action: "clear" });
+                  }}
                 >
                   <PixelIcon name="trash" size={14} /> Clear demo (undoable)
                 </button>
@@ -143,12 +391,21 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
             </Panel>
 
             <Panel title="Potion demo · 20 min" icon="star">
+              <p className="mb-2 text-xs text-lilac">Clicking a step announces it live in participants&apos; learning order.</p>
               <ol className="space-y-1.5 text-sm">
                 {DEMO_STEPS.map((s, i) => (
                   <li key={s}>
                     <button
                       type="button"
-                      onClick={() => setStep(i)}
+                      onClick={() => {
+                        setStep(i);
+                        recordEvent(
+                          { kind: "step", label: `Step ${i + 1}/${DEMO_STEPS.length}: ${s}` },
+                          undefined,
+                          `Announced step ${i + 1}: ${s}`,
+                          i,
+                        );
+                      }}
                       className={`flex w-full items-center gap-2 border-2 px-2 py-1 text-left ${
                         i === step ? "border-ink bg-cyan text-ink" : i < step ? "border-transparent text-lilac line-through" : "border-transparent"
                       }`}
@@ -159,6 +416,30 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
                 ))}
               </ol>
             </Panel>
+
+            {recentTrail.length > 0 && (
+              <Panel title={`Live trail (${history.length})`} icon="list">
+                <ol className="space-y-1 text-xs">
+                  {recentTrail.map((entry) => {
+                    const desc = describeLearningEntry(entry);
+                    return (
+                      <li key={entry.seq} className="flex items-center gap-1.5 border border-night-3 bg-night px-2 py-1">
+                        <span className="font-pixel text-cyan">#{entry.seq}</span>
+                        <PixelIcon name={desc.icon} size={12} />
+                        <span className="min-w-0 flex-1 truncate font-semibold text-cream">{desc.title}</span>
+                        {entry.color && (
+                          <span
+                            className="inline-block h-3 w-3 shrink-0 border border-ink"
+                            style={{ background: entry.color }}
+                            aria-hidden
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </Panel>
+            )}
           </>
         }
       />

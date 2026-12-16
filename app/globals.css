@@ -868,6 +868,26 @@ body {
   animation: marching-ants 0.6s linear infinite;
 }
 
+/* Pulsing spotlight on the toolbar button the host is currently demonstrating. */
+@keyframes host-spotlight {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px var(--color-magenta),
+      0 0 12px rgba(255, 79, 216, 0.75),
+      3px 3px 0 var(--color-ink);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px var(--color-sun),
+      0 0 18px rgba(255, 217, 61, 0.9),
+      3px 3px 0 var(--color-ink);
+  }
+}
+.host-tool-spotlight {
+  animation: host-spotlight 1.3s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

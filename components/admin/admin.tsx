@@ -16,12 +16,14 @@ import {
   type StatePatch,
 } from "@/lib/api";
 import { CATEGORIES, categoryName, constraintInfo } from "@/lib/catalog";
+import { galleryFromOverview } from "@/lib/podium";
 import type { EventState } from "@/lib/types";
 import { useLiveState } from "@/lib/use-live";
 import { N7gdLogo } from "../n7gd-logo";
 import { Artworks, Card, LiveControl, Stat } from "../organizer/organizer";
 import { GuidePanel } from "../organizer/guide-panel";
 import { PixelIcon, type IconName } from "../pixel-icon";
+import { PodiumCeremony } from "../podium-ceremony";
 import { SceneShell, Wordmark } from "../scene-shell";
 import { ChallengeTimer, Switch, Toast } from "../ui";
 import { ArtworksAdmin, VotesAdmin } from "./content";
@@ -164,6 +166,7 @@ export function Admin() {
   const nextPendingId = useRef(1);
   const snapVersion = useRef(0);
   const [tab, setTab] = useState<Tab>("overview");
+  const [ceremonyOpen, setCeremonyOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const live = useLiveState();
@@ -283,6 +286,10 @@ export function Admin() {
   }, [snap, live, pending]);
 
   const viewSnap = useMemo(() => (snap && state ? { ...snap, state } : null), [snap, state]);
+  const ceremonyGallery = useMemo(
+    () => (viewSnap && state ? galleryFromOverview(toOverview(viewSnap), state) : null),
+    [viewSnap, state],
+  );
 
   if (signedIn === null) return null;
   if (!signedIn) return <Login onDone={() => setSignedIn(true)} />;
@@ -318,6 +325,15 @@ export function Admin() {
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {state.maintenance.on && <span className="badge !bg-sun">Maintenance ON</span>}
+          <button
+            type="button"
+            className="btn btn-sm !bg-sun !text-ink"
+            disabled={!ceremonyGallery}
+            title="Launch full-screen Podium Ceremony animation"
+            onClick={() => setCeremonyOpen(true)}
+          >
+            <PixelIcon name="star" size={14} /> Podium Ceremony
+          </button>
           <Link href="/organizer" target="_blank" className="btn btn-sm btn-ghost" title="Open the host panel (you are signed in as host too)">
             <PixelIcon name="star" size={14} /> Host panel
           </Link>
@@ -371,7 +387,7 @@ export function Admin() {
         {tab === "event" && (
           <div className="space-y-6">
             <LiveControl state={state} run={run} />
-            <Artworks overview={toOverview(viewSnap)} state={state} run={run} />
+            <Artworks overview={toOverview(viewSnap)} state={state} run={run} onLaunchPodium={() => setCeremonyOpen(true)} />
           </div>
         )}
         {tab === "guide" && <GuidePanel state={state} run={run} />}
@@ -390,6 +406,9 @@ export function Admin() {
         {tab === "activity" && <ActivityAdmin snap={viewSnap} act={act} ask={setConfirm} />}
       </main>
 
+      {ceremonyOpen && ceremonyGallery && (
+        <PodiumCeremony gallery={ceremonyGallery} onClose={() => setCeremonyOpen(false)} />
+      )}
       <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />
       <Toast message={toast} onDone={() => setToast(null)} />
     </div>

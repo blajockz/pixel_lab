@@ -1,4 +1,5 @@
 // Shared types used by the client and the API routes.
+import type { DemoTelemetry } from "./demo-telemetry";
 
 export type CanvasSize = 32 | 64;
 
@@ -93,6 +94,8 @@ export type GuideState = {
   /** 0.1 – 0.6, default 0.3. */
   opacity: number;
   doc: PixelDoc | null;
+  /** Live host tool, settings, symmetry, and chronological learning trail. */
+  telemetry?: DemoTelemetry | null;
 };
 
 export type Awards = {

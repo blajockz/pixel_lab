@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PALETTE_PRESETS } from "@/lib/catalog";
+import type { DemoEditorAction, DemoToolSettings } from "@/lib/demo-telemetry";
 import {
   clearMasked,
   copyRegion,
@@ -96,6 +97,25 @@ function loadPrefs(): Prefs {
   }
 }
 
+export type EditorSyncHandle = {
+  /** Switches the participant's editor tool, options, symmetry, and/or palette to match a host demo step. */
+  applyHostTool: (patch: {
+    tool?: ToolId;
+    settings?: DemoToolSettings;
+    symmetry?: Symmetry;
+    preset?: string;
+  }) => void;
+};
+
+export type EditorDemoSnapshot = {
+  tool: ToolId;
+  options: ToolOptions;
+  symmetry: Symmetry;
+  preset: string;
+  primary: string;
+  secondary: string;
+};
+
 export type EditorProps = {
   doc: DocumentApi;
   primary: string;
@@ -122,6 +142,14 @@ export type EditorProps = {
   menuExtras?: { edit?: MenuItem[]; image?: MenuItem[] };
   /** Workshop category: brings its own kit (tools, guides, preview scene). */
   category?: CategoryId | null;
+  /** Tool currently active in the host's live demo (highlighted on the participant's toolbar). */
+  hostTool?: ToolId | null;
+  /** Imperative ref so the studio can apply a 1-click "Match host tool" preset. */
+  syncRef?: React.RefObject<EditorSyncHandle | null>;
+  /** Fires whenever the host changes tool, options, symmetry, palette preset, or colours. */
+  onDemoStateChange?: (snap: EditorDemoSnapshot) => void;
+  /** Fires whenever the host runs a canvas action (flip, rotate, outline, new layer, undo, redo, replace colour). */
+  onDemoAction?: (action: DemoEditorAction, detail?: string) => void;
   onMessage: (message: string) => void;
 };
 
@@ -142,6 +170,10 @@ export function Editor({
   pageControls,
   menuExtras,
   category,
+  hostTool,
+  syncRef,
+  onDemoStateChange,
+  onDemoAction,
   onMessage,
 }: EditorProps) {
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
@@ -184,6 +216,52 @@ export function Editor({
   const setOptions = useCallback((patch: Partial<ToolOptions>) => setPrefs((p) => ({ ...p, options: { ...p.options, ...patch } })), []);
 
   const preset = PALETTE_PRESETS.find((p) => p.id === prefs.preset) ?? PALETTE_PRESETS[0];
+
+  // Expose 1-click "Match host tool" synchronization for participant studios.
+  useEffect(() => {
+    if (!syncRef) return;
+    syncRef.current = {
+      applyHostTool: ({ tool: nextTool, settings: nextSettings, symmetry: nextSymmetry, preset: nextPreset }) => {
+        setPrefs((p) => {
+          const next = { ...p };
+          if (nextTool) {
+            next.tool = nextTool;
+            next.groupTool = { ...p.groupTool, [groupOf(nextTool)]: nextTool };
+          }
+          if (nextSettings) {
+            next.options = { ...p.options, ...nextSettings };
+          }
+          if (nextSymmetry !== undefined) {
+            next.symmetry = forceSymmetry && (nextSymmetry === "none" || nextSymmetry === "horizontal") ? "vertical" : nextSymmetry;
+          }
+          if (nextPreset && !restrictedPalette && PALETTE_PRESETS.some((x) => x.id === nextPreset)) {
+            next.preset = nextPreset;
+          }
+          return next;
+        });
+      },
+    };
+    return () => {
+      syncRef.current = null;
+    };
+  }, [syncRef, forceSymmetry, restrictedPalette]);
+
+  // Report live tool/options/symmetry/palette/colour changes to the host demo broadcaster.
+  const onDemoStateRef = useRef(onDemoStateChange);
+  useEffect(() => {
+    onDemoStateRef.current = onDemoStateChange;
+  });
+  useEffect(() => {
+    onDemoStateRef.current?.({
+      tool,
+      options,
+      symmetry,
+      preset: preset.id,
+      primary,
+      secondary,
+    });
+  }, [tool, options, symmetry, preset.id, primary, secondary]);
+
   const palette = useMemo(
     () => restrictedPalette ?? [...preset.colors, ...prefs.customColors],
     [restrictedPalette, preset, prefs.customColors],
@@ -303,8 +381,16 @@ export function Editor({
   };
 
   const actions = {
-    undo: doc.undo,
-    redo: doc.redo,
+    undo: () => {
+      if (!doc.canUndo) return;
+      doc.undo();
+      onDemoAction?.("undo");
+    },
+    redo: () => {
+      if (!doc.canRedo) return;
+      doc.redo();
+      onDemoAction?.("redo");
+    },
     copy: () => {
       const clip = copyRegion(doc.activeLayer.grid, doc.size, doc.selection);
       if (!clip) return onMessage("Nothing to copy on this layer.");
@@ -341,11 +427,13 @@ export function Editor({
       if (!editable()) return;
       const r = flip(doc.activeLayer.grid, doc.size, doc.selection, axis);
       doc.setActiveGrid(r.grid, doc.selection ? r.mask : undefined);
+      onDemoAction?.(axis === "h" ? "flip-h" : "flip-v");
     },
     rotate: (dir: "cw" | "ccw") => {
       if (!editable()) return;
       const r = rotate(doc.activeLayer.grid, doc.size, doc.selection, dir);
       doc.setActiveGrid(r.grid, doc.selection ? r.mask : undefined);
+      onDemoAction?.(dir === "cw" ? "rotate-cw" : "rotate-ccw");
     },
     outline: () => {
       if (!editable()) return;
@@ -354,6 +442,7 @@ export function Editor({
       const next = outline(doc.activeLayer.grid, doc.size, doc.selection, primary);
       if (next.every((c, i) => c === doc.activeLayer.grid[i])) return onMessage("Nothing to outline on this layer.");
       doc.setActiveGrid(next);
+      onDemoAction?.("outline", primary.toUpperCase());
     },
     nudge: (dx: number, dy: number) => {
       if (!editable()) return;
@@ -362,11 +451,13 @@ export function Editor({
     },
     newLayer: () => {
       if (doc.layers.length >= MAX_LAYERS) return onMessage(`${MAX_LAYERS} layers maximum.`);
+      const layerName = `Layer ${doc.layers.length + 1}`;
       doc.commit((s) => {
         const next = [...s.layers];
-        next.splice(s.active + 1, 0, blankLayer(s.size, `Layer ${s.layers.length + 1}`));
+        next.splice(s.active + 1, 0, blankLayer(s.size, layerName));
         return { layers: next, active: s.active + 1 };
       });
+      onDemoAction?.("new-layer", layerName);
     },
   };
   const actionsRef = useRef(actions);
@@ -589,10 +680,10 @@ export function Editor({
         {/* One long row: history, menus and the current tool's properties. */}
         <div className="panel-dark flex min-h-12 items-center gap-1.5 overflow-x-auto px-2 py-1.5" role="toolbar" aria-label="Tool properties">
           <div className="flex shrink-0 gap-1">
-            <button type="button" className="btn btn-sm btn-ghost !px-2" onClick={doc.undo} disabled={!doc.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
+            <button type="button" className="btn btn-sm btn-ghost !px-2" onClick={actions.undo} disabled={!doc.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">
               <PixelIcon name="undo" size={14} />
             </button>
-            <button type="button" className="btn btn-sm btn-ghost !px-2" onClick={doc.redo} disabled={!doc.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">
+            <button type="button" className="btn btn-sm btn-ghost !px-2" onClick={actions.redo} disabled={!doc.canRedo} title="Redo (Ctrl+Y)" aria-label="Redo">
               <PixelIcon name="redo" size={14} />
             </button>
           </div>
@@ -710,7 +801,7 @@ export function Editor({
       </section>
 
       {/* Right: tools (Aseprite-style groups with sub-tool drop-downs) */}
-      <Toolbar tool={tool} groupTool={prefs.groupTool} onSelect={selectTool} kit={kit} />
+      <Toolbar tool={tool} groupTool={prefs.groupTool} onSelect={selectTool} kit={kit} hostTool={hostTool} />
 
       <ShortcutsDialog open={help} onClose={() => setHelp(false)} />
       <ReplaceColorDialog
@@ -720,7 +811,10 @@ export function Editor({
         palette={palette}
         primary={primary}
         canUse={canUse}
-        onApply={(from, to) => doc.commit((s) => ({ layers: s.layers.map((l) => ({ ...l, grid: replaceColor(l.grid, from, to) })) }))}
+        onApply={(from, to) => {
+          doc.commit((s) => ({ layers: s.layers.map((l) => ({ ...l, grid: replaceColor(l.grid, from, to) })) }));
+          onDemoAction?.("replace-color", `${from.toUpperCase()} → ${to.toUpperCase()}`);
+        }}
       />
     </div>
   );

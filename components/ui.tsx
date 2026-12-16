@@ -18,6 +18,7 @@ export function Modal({
   wide,
   dir,
   lang,
+  dismissible = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,6 +29,8 @@ export function Modal({
   wide?: boolean;
   dir?: "ltr" | "rtl";
   lang?: string;
+  /** When false, hides the close button and blocks Escape / backdrop dismissal. */
+  dismissible?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -67,8 +70,27 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
-      onClick={(e) => e.target === ref.current && onClose()}
+      onCancel={(e) => {
+        if (!dismissible) e.preventDefault();
+      }}
+      onClose={() => {
+        if (dismissible) {
+          onClose();
+        } else if (open && ref.current && !ref.current.open) {
+          if (typeof ref.current.showModal === "function") {
+            try {
+              ref.current.showModal();
+            } catch {
+              ref.current.setAttribute("open", "");
+            }
+          } else {
+            ref.current.setAttribute("open", "");
+          }
+        }
+      }}
+      onClick={(e) => {
+        if (dismissible && e.target === ref.current) onClose();
+      }}
       className={`panel m-auto max-h-[calc(92dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100vw-1.5rem)] overflow-hidden overscroll-contain p-0 backdrop:bg-[#0b0820]/75 ${
         wide ? "max-w-3xl" : "max-w-lg"
       }`}
@@ -82,14 +104,16 @@ export function Modal({
           <div className={`panel-header ${header}`}>
             {icon && <PixelIcon name={icon} size={18} />}
             <h2 className="flex-1 text-lg">{title}</h2>
-            <button
-              type="button"
-              onClick={onClose}
-              className={`-my-1 grid h-10 w-10 place-items-center ${dir === "rtl" ? "-ml-1" : "-mr-1"}`}
-              aria-label="Close"
-            >
-              <PixelIcon name="close" size={18} />
-            </button>
+            {dismissible && (
+              <button
+                type="button"
+                onClick={onClose}
+                className={`-my-1 grid h-10 w-10 place-items-center ${dir === "rtl" ? "-ml-1" : "-mr-1"}`}
+                aria-label="Close"
+              >
+                <PixelIcon name="close" size={18} />
+              </button>
+            )}
           </div>
           <div className="overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
         </div>

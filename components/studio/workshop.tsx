@@ -25,7 +25,7 @@ import { remainingMs, useLiveState, useNow } from "@/lib/use-live";
 import { downloadCollectorCard } from "@/lib/collector-card";
 import { KITS } from "@/lib/editor/kits";
 import type { CanvasSize, CategoryId, Draft, PixelDoc } from "@/lib/types";
-import { Editor } from "../editor/editor";
+import { Editor, type EditorSyncHandle } from "../editor/editor";
 import { blankLayer, docStateFrom, resizedState, storedLayers, useDocument } from "../editor/use-document";
 import { N7gdLogo } from "../n7gd-logo";
 import { PixelIcon } from "../pixel-icon";
@@ -34,14 +34,12 @@ import { ChallengeTimer, Modal, Toast } from "../ui";
 import { BriefLanguageSwitcher } from "./brief-language-switcher";
 import { CanvasSizeDialog } from "./canvas-size-dialog";
 import { CompetitionCategoryModal } from "./category-picker-modal";
-import { CategoryTabs } from "./category-tabs";
 import { ChallengeBriefModal } from "./challenge-brief-modal";
 import { DemoArtModal } from "./demo-art-modal";
-import { DemoColorInspector, DemoLiveBanner } from "./demo-color-guide";
+import { DemoLearningPanel, DemoLiveBanner, type HostMatchPayload } from "./demo-color-guide";
 import {
   clearLocalDraft,
   forgetSyncedLocalDraft,
-  hasSeenChallengeWizard,
   markChallengeWizardSeen,
   readLocalDraft,
   readSavedDemoArt,
@@ -108,6 +106,8 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [savedDemo, setSavedDemo] = useState<SavedDemoArt | null>(() => readSavedDemoArt(participant.id));
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoInspectorOpen, setDemoInspectorOpen] = useState(false);
+  const [demoInspectorTab, setDemoInspectorTab] = useState<"order" | "colors">("order");
+  const editorSyncRef = useRef<EditorSyncHandle | null>(null);
   const [initial] = useState(() => pickInitial(me));
   const [initialState] = useState(() => docStateFrom(initial.doc.size, docToGrid(initial.doc), initial.layers));
   const doc = useDocument(initialState);
@@ -131,7 +131,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const latestLayers = useRef<Draft["layers"]>(initial.layers);
   const latestCategory = useRef<CategoryId | null>(participant.category);
   const prevChallengeStatus = useRef<"not-started" | "running" | "ended" | null>(null);
-  const wizardTriggeredFor = useRef<string | null>(null);
+  const archivedRunRef = useRef<string | null>(null);
   useEffect(() => {
     latestDoc.current = gridToDoc(grid, size);
     latestLayers.current = storedLayers(doc.state);
@@ -139,6 +139,30 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   useEffect(() => {
     latestCategory.current = category;
   }, [category]);
+
+  const openChallengeWizard = useCallback(
+    (startedAt: number | null) => {
+      const runKey = `${startedAt ?? "active"}`;
+      const currentDoc = latestDoc.current;
+      const hasPixels = currentDoc.data.some((k) => k > 0);
+      if (hasPixels && archivedRunRef.current !== runKey) {
+        archivedRunRef.current = runKey;
+        const archived: SavedDemoArt = {
+          doc: currentDoc,
+          layers: latestLayers.current,
+          savedAt: Date.now(),
+          challengeStartedAt: startedAt,
+        };
+        writeSavedDemoArt(participant.id, archived);
+        setSavedDemo(archived);
+        setWizardDemoDoc(currentDoc);
+      } else if (!hasPixels) {
+        setWizardDemoDoc(null);
+      }
+      setCategoryPromptOpen(true);
+    },
+    [participant.id],
+  );
 
   const live = useLiveState((s) => {
     const id = s.constraint?.announcementId;
@@ -149,36 +173,18 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       record(snapshot.doc, { before: snapshot, immediate: true });
     }
 
-    // Beginning of the challenge: archive warm-up demo art (if any) and show
-    // the Competition Wizard pop-up once per challenge run.
     const prev = prevChallengeStatus.current;
     prevChallengeStatus.current = s.challenge.status;
-    const startedAt = s.challenge.startedAt;
-    const runKey = `${startedAt ?? "active"}`;
+    if (s.challenge.status === "not-started") {
+      archivedRunRef.current = null;
+      return;
+    }
+
+    // Beginning of the challenge: archive warm-up demo art (if any) and show
+    // the Competition Wizard pop-up for participants who haven't picked a category yet.
     const isRunning = s.challenge.status === "running";
-    const justStartedLive = prev === "not-started" && isRunning;
-    const enteringAtStart = prev === null && isRunning && !latestCategory.current;
-    if (
-      (justStartedLive || enteringAtStart) &&
-      wizardTriggeredFor.current !== runKey &&
-      !hasSeenChallengeWizard(participant.id, startedAt)
-    ) {
-      wizardTriggeredFor.current = runKey;
-      const currentDoc = latestDoc.current;
-      if (currentDoc.data.some((k) => k > 0)) {
-        const archived: SavedDemoArt = {
-          doc: currentDoc,
-          layers: latestLayers.current,
-          savedAt: Date.now(),
-          challengeStartedAt: startedAt,
-        };
-        writeSavedDemoArt(participant.id, archived);
-        setSavedDemo(archived);
-        setWizardDemoDoc(currentDoc);
-      } else {
-        setWizardDemoDoc(null);
-      }
-      setCategoryPromptOpen(true);
+    if (isRunning && !latestCategory.current && (prev === "not-started" || prev === null)) {
+      openChallengeWizard(s.challenge.startedAt);
     }
   });
 
@@ -217,7 +223,14 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           setPseudonym((cur) => (m.participant.pseudonym !== cur ? m.participant.pseudonym : cur));
         }
         if (m.participant.category !== undefined) {
-          setCategory((cur) => (m.participant.category !== cur ? m.participant.category : cur));
+          const nextCat = m.participant.category;
+          const prevCat = latestCategory.current;
+          if (nextCat !== prevCat) {
+            setCategory(nextCat);
+            if (nextCat && prevCat) {
+              setToast(`Your category was updated to ${KITS[nextCat].title.replace(" kit", "")} by the team.`);
+            }
+          }
         }
         if (m.draftClearedAt > lastClearedAt.current) {
           lastClearedAt.current = m.draftClearedAt;
@@ -331,7 +344,23 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       return;
     }
     setPrimary(hex);
-    setToast(`Selected ${hex.toUpperCase()} from animator's demo.`);
+    setToast(`Selected ${hex.toUpperCase()} from host's demo.`);
+  }
+
+  function matchHostTool(payload: HostMatchPayload) {
+    editorSyncRef.current?.applyHostTool({
+      tool: payload.tool,
+      settings: payload.settings,
+      symmetry: payload.symmetry,
+      preset: payload.preset,
+    });
+    if (payload.primary && !rules.check(payload.primary, grid)) {
+      setPrimary(payload.primary);
+    }
+    if (payload.secondary && !rules.check(payload.secondary, grid)) {
+      setSecondary(payload.secondary);
+    }
+    setToast(payload.label ? `Matched host: ${payload.label}` : "Matched host's current setup!");
   }
 
   // ---------------------------------------------------------- actions
@@ -389,13 +418,13 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           </span>
           {competitionStarted ? (
             category ? (
-              <CategoryTabs
-                value={category}
-                onChange={setCategory}
-                onMessage={setToast}
-                submitted={!!submission}
-                enabled={live?.categories}
-              />
+              <span
+                className="badge shrink-0"
+                style={{ background: KITS[category].accent, color: "#0b0820" }}
+                title={brief.categoryLockedNote}
+              >
+                <PixelIcon name={KITS[category].icon} size={13} /> {brief.categories[category].name}
+              </span>
             ) : (
               <button
                 type="button"
@@ -409,7 +438,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
               </button>
             )
           ) : (
-            <span className="badge shrink-0 !bg-night-3 !text-cyan" title="Categories unlock automatically when the competition starts">
+            <span className="badge shrink-0 !bg-night-3 !text-cyan" title="Categories stay hidden until the challenge starts">
               Demo &amp; warm-up
             </span>
           )}
@@ -531,17 +560,24 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           guide={guideLayer}
           onMessage={setToast}
           category={activeCategory}
+          hostTool={g?.active ? (g.telemetry?.current.tool ?? null) : null}
+          syncRef={editorSyncRef}
           notice={
             g?.active || info ? (
               <div className="space-y-1.5">
                 {g?.active && (
                   <DemoLiveBanner
                     doc={guideDoc}
+                    telemetry={g.telemetry}
                     latest={latestDemoStroke}
                     guideVisible={guideVisible}
                     onToggleGuide={() => setGuideVisible((v) => !v)}
                     onPickColor={pickDemoColor}
-                    onOpenInspector={() => setDemoInspectorOpen(true)}
+                    onMatchHost={matchHostTool}
+                    onOpenInspector={(initialTab = "order") => {
+                      setDemoInspectorTab(initialTab);
+                      setDemoInspectorOpen(true);
+                    }}
                   />
                 )}
                 {info && (
@@ -601,21 +637,23 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           reference={
             showReference ? (
               <div className="space-y-2">
-                {guideDoc ? (
-                  <DemoColorInspector
+                {guideDoc || g?.telemetry ? (
+                  <DemoLearningPanel
                     doc={guideDoc}
+                    telemetry={g?.telemetry}
                     latest={latestDemoStroke}
                     onPickColor={pickDemoColor}
+                    onMatchHost={matchHostTool}
                     compact
                     surface="dark"
                   />
                 ) : (
                   <p className="border-2 border-dashed border-night-3 p-3 text-center text-xs text-lilac">
-                    The animator hasn&apos;t shared a demo yet.
+                    The host hasn&apos;t shared a demo yet.
                   </p>
                 )}
                 <p className="text-[0.7rem] text-lilac">
-                  Animator&apos;s demo{g?.active ? " — tap any colour or pixel to see its code & position and use it" : ""}.
+                  Host&apos;s demo{g?.active ? " — follow every tool, colour & position in learning order" : ""}.
                 </p>
                 {g?.active && (
                   <div className="grid grid-cols-2 gap-1.5">
@@ -727,7 +765,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         open={briefOpen}
         onClose={() => setBriefOpen(false)}
         durationMin={live?.challenge.durationMin ?? 40}
-        enabledCategories={live?.categories}
+        competitionStarted={competitionStarted}
         currentCategory={activeCategory}
         activeConstraintId={constraint?.id ?? null}
       />
@@ -778,16 +816,17 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       />
 
       <CompetitionCategoryModal
-        open={categoryPromptOpen}
+        open={categoryPromptOpen || (live?.challenge.status === "running" && !category)}
+        required={live?.challenge.status === "running" && !category}
         onClose={() => {
           setCategoryPromptOpen(false);
-          if (live?.challenge.status === "running") {
+          if (live?.challenge.status === "running" && category) {
             markChallengeWizardSeen(participant.id, live.challenge.startedAt);
           }
         }}
         enabled={live?.categories}
         currentSize={size}
-        demoDoc={wizardDemoDoc}
+        demoDoc={wizardDemoDoc ?? (live?.challenge.status === "running" && !category && !isEmptyGrid(grid) ? gridToDoc(grid, size) : null)}
         pseudonym={pseudonym ?? "Artist"}
         onClearCanvas={() => {
           if (!isEmptyGrid(grid)) {
@@ -830,19 +869,26 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       />
 
       <Modal
-        open={demoInspectorOpen && !!guideDoc}
+        open={demoInspectorOpen && (!!guideDoc || !!g?.telemetry)}
         onClose={() => setDemoInspectorOpen(false)}
-        title="Animator demo · Colours & positions"
-        icon="picker"
+        title="Host demo · Learning order & positions"
+        icon="list"
         tone="cyan"
         wide
       >
-        {guideDoc && (
-          <DemoColorInspector
+        {(guideDoc || g?.telemetry) && (
+          <DemoLearningPanel
+            key={demoInspectorTab}
             doc={guideDoc}
+            telemetry={g?.telemetry}
             latest={latestDemoStroke}
+            initialTab={demoInspectorTab}
             onPickColor={(hex) => {
               pickDemoColor(hex);
+            }}
+            onMatchHost={(payload) => {
+              matchHostTool(payload);
+              setDemoInspectorOpen(false);
             }}
             surface="light"
           />
