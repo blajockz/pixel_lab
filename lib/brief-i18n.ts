@@ -30,6 +30,9 @@ export type BriefCopy = {
   rules: string[];
   categoriesHeading: string;
   yourCategoryTag: string;
+  yourLockedCategoryHeading: string;
+  categoriesHiddenNote: string;
+  categoryLockedNote: string;
   examplesLabel: string;
   categories: Record<CategoryId, { name: string; description: string; examples: string }>;
   canvasHeading: string;
@@ -71,6 +74,7 @@ export type BriefCopy = {
     intro: string;
     categoryLegend: string;
     canvasLegend: string;
+    lockWarning: string;
     pickCategoryError: string;
     saveError: string;
     later: string;
@@ -112,6 +116,10 @@ export const BRIEF_COPY: Record<BriefLocale, BriefCopy> = {
     ],
     categoriesHeading: "Categories",
     yourCategoryTag: "Your pick",
+    yourLockedCategoryHeading: "Your challenge category",
+    categoriesHiddenNote:
+      "Categories stay hidden during warm-up and will appear in a pop-up as soon as the admin starts the challenge!",
+    categoryLockedNote: "Locked for the rest of the challenge — ask an administrator if you need to change it.",
     examplesLabel: "Ideas:",
     categories: {
       objects: {
@@ -221,6 +229,8 @@ export const BRIEF_COPY: Record<BriefLocale, BriefCopy> = {
         "Your canvas is fresh and ready! Choose the category you want to compete in — each one unlocks its own tools, palette, and trace guides.",
       categoryLegend: "Choose your category",
       canvasLegend: "Canvas size",
+      lockWarning:
+        "Choose carefully: your category stays locked for the rest of the challenge (only an administrator can change it).",
       pickCategoryError: "Pick a category to join the competition.",
       saveError: "Could not save your category. Try again.",
       later: "Later",
@@ -261,6 +271,10 @@ export const BRIEF_COPY: Record<BriefLocale, BriefCopy> = {
     ],
     categoriesHeading: "Catégories",
     yourCategoryTag: "Votre choix",
+    yourLockedCategoryHeading: "Votre catégorie pour le défi",
+    categoriesHiddenNote:
+      "Les catégories restent masquées pendant l'échauffement et apparaîtront dans une fenêtre pop-up dès le lancement du défi par l'administrateur !",
+    categoryLockedNote: "Verrouillée pour tout le défi — demandez à un administrateur si vous devez la modifier.",
     examplesLabel: "Idées :",
     categories: {
       objects: {
@@ -370,6 +384,8 @@ export const BRIEF_COPY: Record<BriefLocale, BriefCopy> = {
         "Votre toile vierge est prête ! Choisissez votre catégorie pour la compétition — chacune débloque ses propres outils, sa palette et ses guides.",
       categoryLegend: "Choisissez votre catégorie",
       canvasLegend: "Taille de la toile",
+      lockWarning:
+        "Choisissez bien : votre catégorie reste verrouillée pour tout le défi (seul un administrateur peut la modifier).",
       pickCategoryError: "Choisissez une catégorie pour rejoindre la compétition.",
       saveError: "Impossible d'enregistrer votre catégorie. Réessayez.",
       later: "Plus tard",
@@ -410,6 +426,10 @@ export const BRIEF_COPY: Record<BriefLocale, BriefCopy> = {
     ],
     categoriesHeading: "الفئات",
     yourCategoryTag: "اختيارك",
+    yourLockedCategoryHeading: "فئتك في المسابقة",
+    categoriesHiddenNote:
+      "تبقى الفئات مخفية أثناء الإحماء وستظهر في نافذة منبثقة بمجرد أن يبدأ المشرف التحدي!",
+    categoryLockedNote: "مثبّتة طوال المسابقة — اطلب من المشرف إذا كنت بحاجة إلى تغييرها.",
     examplesLabel: "أفكار:",
     categories: {
       objects: {
@@ -519,6 +539,7 @@ export const BRIEF_COPY: Record<BriefLocale, BriefCopy> = {
         "لوحتك نظيفة وجاهزة الآن! اختر الفئة التي تريد التنافس فيها — كل فئة تفتح أدواتها ولوحة ألوانها وأدلة الرسم الخاصة بها.",
       categoryLegend: "اختر فئتك",
       canvasLegend: "حجم اللوحة",
+      lockWarning: "اختر بعناية: تبقى فئتك مثبّتة طوال المسابقة (فقط المشرف يمكنه تغييرها).",
       pickCategoryError: "اختر فئة للانضمام إلى المسابقة.",
       saveError: "تعذّر حفظ الفئة. حاول مجدداً.",
       later: "لاحقاً",

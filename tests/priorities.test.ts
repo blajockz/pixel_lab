@@ -164,6 +164,9 @@ describe("Challenge brief EN / FR / AR translations", () => {
       }
       assert.ok(copy.competitionModal.downloadDemoPng.length > 0);
       assert.ok(copy.competitionModal.clearAndContinue.length > 0);
+      assert.ok(copy.competitionModal.lockWarning.length > 0);
+      assert.ok(copy.categoriesHiddenNote.length > 0);
+      assert.ok(copy.categoryLockedNote.length > 0);
       assert.ok(copy.demoArchive.restoreToCanvas.length > 0);
       for (const con of CONSTRAINTS) {
         assert.ok(copy.constraints[con.id]?.name.length > 0, `${locale} missing constraint ${con.id} name`);

@@ -239,7 +239,13 @@ export async function updateProfile(req: NextRequest, ip: string) {
   }
   if (patch.category !== undefined) {
     if (!state.categories.includes(patch.category)) throw new HttpError(403, "This category is not available.");
-    update.category_id = (await refs()).categoryId.get(patch.category);
+    const nextCategoryId = (await refs()).categoryId.get(patch.category);
+    if (user.category_id && user.category_id !== nextCategoryId) {
+      throw new HttpError(403, "Your category is locked for this challenge. Ask an administrator to change it.");
+    }
+    if (!user.category_id) {
+      update.category_id = nextCategoryId;
+    }
   }
   if (!Object.keys(update).length) return toView(user);
   const { data } = check(

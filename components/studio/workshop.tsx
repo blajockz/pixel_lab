@@ -34,7 +34,6 @@ import { ChallengeTimer, Modal, Toast } from "../ui";
 import { BriefLanguageSwitcher } from "./brief-language-switcher";
 import { CanvasSizeDialog } from "./canvas-size-dialog";
 import { CompetitionCategoryModal } from "./category-picker-modal";
-import { CategoryTabs } from "./category-tabs";
 import { ChallengeBriefModal } from "./challenge-brief-modal";
 import { DemoArtModal } from "./demo-art-modal";
 import { DemoColorInspector, DemoLiveBanner } from "./demo-color-guide";
@@ -217,7 +216,17 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           setPseudonym((cur) => (m.participant.pseudonym !== cur ? m.participant.pseudonym : cur));
         }
         if (m.participant.category !== undefined) {
-          setCategory((cur) => (m.participant.category !== cur ? m.participant.category : cur));
+          const nextCat = m.participant.category;
+          const prevCat = latestCategory.current;
+          if (nextCat !== prevCat) {
+            setCategory(nextCat);
+            if (nextCat && prevCat) {
+              setToast(`Your category was updated to ${KITS[nextCat].title.replace(" kit", "")} by the team.`);
+            } else if (nextCat === null && live?.challenge.status === "running") {
+              setWizardDemoDoc(null);
+              setCategoryPromptOpen(true);
+            }
+          }
         }
         if (m.draftClearedAt > lastClearedAt.current) {
           lastClearedAt.current = m.draftClearedAt;
@@ -389,13 +398,13 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           </span>
           {competitionStarted ? (
             category ? (
-              <CategoryTabs
-                value={category}
-                onChange={setCategory}
-                onMessage={setToast}
-                submitted={!!submission}
-                enabled={live?.categories}
-              />
+              <span
+                className="badge shrink-0"
+                style={{ background: KITS[category].accent, color: "#0b0820" }}
+                title={brief.categoryLockedNote}
+              >
+                <PixelIcon name={KITS[category].icon} size={13} /> {brief.categories[category].name}
+              </span>
             ) : (
               <button
                 type="button"
@@ -409,7 +418,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
               </button>
             )
           ) : (
-            <span className="badge shrink-0 !bg-night-3 !text-cyan" title="Categories unlock automatically when the competition starts">
+            <span className="badge shrink-0 !bg-night-3 !text-cyan" title="Categories stay hidden until the challenge starts">
               Demo &amp; warm-up
             </span>
           )}
@@ -727,7 +736,7 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         open={briefOpen}
         onClose={() => setBriefOpen(false)}
         durationMin={live?.challenge.durationMin ?? 40}
-        enabledCategories={live?.categories}
+        competitionStarted={competitionStarted}
         currentCategory={activeCategory}
         activeConstraintId={constraint?.id ?? null}
       />
@@ -779,9 +788,10 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
 
       <CompetitionCategoryModal
         open={categoryPromptOpen}
+        required={live?.challenge.status === "running" && !category}
         onClose={() => {
           setCategoryPromptOpen(false);
-          if (live?.challenge.status === "running") {
+          if (live?.challenge.status === "running" && category) {
             markChallengeWizardSeen(participant.id, live.challenge.startedAt);
           }
         }}

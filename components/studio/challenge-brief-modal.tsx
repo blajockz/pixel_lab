@@ -17,23 +17,23 @@ export function ChallengeBriefModal({
   open,
   onClose,
   durationMin = 40,
-  enabledCategories,
+  competitionStarted = false,
   currentCategory,
   activeConstraintId,
 }: {
   open: boolean;
   onClose: () => void;
   durationMin?: number;
-  enabledCategories?: CategoryId[];
+  competitionStarted?: boolean;
   currentCategory?: CategoryId | null;
   activeConstraintId?: ConstraintId | null;
 }) {
   const [locale, setLocale] = useBriefLocale();
   const copy = briefCopy(locale);
   const rtl = isRtlLocale(locale);
-  const offered = CATEGORIES.filter((c) => !enabledCategories || enabledCategories.includes(c.id));
   const activeConstraint = constraintInfo(activeConstraintId);
   const translatedConstraint = activeConstraint ? copy.constraints[activeConstraint.id] : null;
+  const chosenCat = competitionStarted && currentCategory ? CATEGORIES.find((c) => c.id === currentCategory) ?? null : null;
 
   return (
     <Modal
@@ -88,21 +88,24 @@ export function ChallengeBriefModal({
           </section>
         )}
 
-        {/* Categories */}
-        <section className="space-y-2">
-          <h3 className="font-pixel text-base font-bold">{copy.categoriesHeading}</h3>
-          <div className="grid gap-2.5 sm:grid-cols-3">
-            {offered.map((c, idx) => {
-              const kit = KITS[c.id];
-              const tr = copy.categories[c.id];
-              const isMine = currentCategory === c.id;
+        {/* Categories stay hidden until the challenge starts; once chosen, only the participant's locked category is shown. */}
+        {!competitionStarted ? (
+          <section className="border-2 border-dashed border-ink bg-cream-2 p-3 text-sm">
+            <h3 className="font-pixel mb-1 flex items-center gap-1.5 text-sm font-bold">
+              <PixelIcon name="lock" size={14} /> {copy.categoriesHeading}
+            </h3>
+            <p className="leading-relaxed text-ink/90">{copy.categoriesHiddenNote}</p>
+          </section>
+        ) : chosenCat ? (
+          <section className="space-y-2">
+            <h3 className="font-pixel text-base font-bold">{copy.yourLockedCategoryHeading}</h3>
+            {(() => {
+              const kit = KITS[chosenCat.id];
+              const tr = copy.categories[chosenCat.id];
               return (
                 <div
-                  key={c.id}
-                  className={`border-[3px] border-ink p-3 shadow-[3px_3px_0_#0b0820] ${
-                    isMine ? "" : "bg-white"
-                  }`}
-                  style={isMine ? { background: `color-mix(in srgb, ${kit.accent} 32%, #fffaf0)` } : undefined}
+                  className="border-[3px] border-ink p-3 shadow-[3px_3px_0_#0b0820]"
+                  style={{ background: `color-mix(in srgb, ${kit.accent} 32%, #fffaf0)` }}
                 >
                   <div className="flex items-center gap-1.5">
                     <span
@@ -111,24 +114,21 @@ export function ChallengeBriefModal({
                     >
                       <PixelIcon name={kit.icon} size={13} />
                     </span>
-                    <span className="font-pixel text-sm font-bold">
-                      {idx + 1}. {tr.name}
+                    <span className="font-pixel text-sm font-bold">{tr.name}</span>
+                    <span className={`badge !bg-sun !text-[0.65rem] ${rtl ? "mr-auto" : "ml-auto"}`}>
+                      <PixelIcon name="lock" size={10} /> {copy.yourCategoryTag}
                     </span>
-                    {isMine && (
-                      <span className={`badge !bg-sun !text-[0.65rem] ${rtl ? "mr-auto" : "ml-auto"}`}>
-                        {copy.yourCategoryTag}
-                      </span>
-                    )}
                   </div>
                   <p className="mt-1.5 text-xs font-semibold leading-snug text-ink">{tr.description}</p>
                   <p className="mt-1 text-[0.72rem] leading-relaxed text-ink/80">
                     {copy.examplesLabel} {tr.examples}
                   </p>
+                  <p className="mt-2 text-xs text-muted">{copy.categoryLockedNote}</p>
                 </div>
               );
-            })}
-          </div>
-        </section>
+            })()}
+          </section>
+        ) : null}
 
         {/* Rules + Judging criteria */}
         <div className="grid gap-3 md:grid-cols-2">

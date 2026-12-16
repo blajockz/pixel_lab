@@ -24,6 +24,7 @@ import { useBriefLocale } from "./use-brief-locale";
 export function CompetitionCategoryModal({
   open,
   onClose,
+  required = true,
   enabled,
   currentSize,
   demoDoc,
@@ -33,6 +34,8 @@ export function CompetitionCategoryModal({
 }: {
   open: boolean;
   onClose: () => void;
+  /** When true, the participant must complete the wizard and cannot dismiss it. */
+  required?: boolean;
   enabled?: CategoryId[];
   currentSize: CanvasSize;
   /** Non-null when the participant drew something during warm-up/demo. */
@@ -57,6 +60,7 @@ export function CompetitionCategoryModal({
     <Modal
       open={open}
       onClose={onClose}
+      dismissible={!required}
       title={title}
       icon={step === "demo" ? "download" : "star"}
       tone={step === "demo" ? "magenta" : "cyan"}
@@ -70,6 +74,7 @@ export function CompetitionCategoryModal({
           onLocaleChange={setLocale}
           step={step}
           hasDemoStep={!!demoDoc}
+          required={required}
           demoDoc={demoDoc}
           pseudonym={pseudonym}
           currentSize={currentSize}
@@ -91,6 +96,7 @@ function CompetitionWizardBody({
   onLocaleChange,
   step,
   hasDemoStep,
+  required,
   demoDoc,
   pseudonym,
   currentSize,
@@ -103,6 +109,7 @@ function CompetitionWizardBody({
   onLocaleChange: (next: BriefLocale) => void;
   step: "demo" | "category";
   hasDemoStep: boolean;
+  required: boolean;
   demoDoc: PixelDoc | null;
   pseudonym: string;
   currentSize: CanvasSize;
@@ -286,6 +293,11 @@ function CompetitionWizardBody({
             </ul>
           </div>
 
+          <p className="flex items-start gap-2 border-2 border-ink bg-sun/85 px-3 py-2 text-xs font-semibold leading-snug text-ink">
+            <PixelIcon name="lock" size={14} className="mt-0.5 shrink-0" />
+            <span>{copy.competitionModal.lockWarning}</span>
+          </p>
+
           {error && (
             <p className="field-error" role="alert">
               {error}
@@ -293,9 +305,11 @@ function CompetitionWizardBody({
           )}
 
           <div className="flex flex-wrap justify-end gap-3">
-            <button type="button" className="btn" onClick={onClose} disabled={busy}>
-              {copy.competitionModal.later}
-            </button>
+            {!required && (
+              <button type="button" className="btn" onClick={onClose} disabled={busy}>
+                {copy.competitionModal.later}
+              </button>
+            )}
             <button type="submit" className="btn btn-primary" disabled={busy}>
               <PixelIcon name="pencil" size={16} />
               {busy ? copy.competitionModal.saving : copy.competitionModal.confirm}
