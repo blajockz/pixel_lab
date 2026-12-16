@@ -9,9 +9,10 @@ import { check, db, HttpError } from "./core";
 // ---------------------------------------------------------------- event
 
 let eventCache: { id: string; at: number } | null = null;
+const EVENT_TTL_MS = 300_000;
 
 export async function currentEventId(): Promise<string> {
-  if (eventCache && Date.now() - eventCache.at < 30_000) return eventCache.id;
+  if (eventCache && Date.now() - eventCache.at < EVENT_TTL_MS) return eventCache.id;
   const { data } = check(await db().from("app_settings").select("current_event_id").eq("id", true).maybeSingle(), "event");
   if (!data?.current_event_id) throw new HttpError(503, "The event is not configured yet.");
   eventCache = { id: data.current_event_id, at: Date.now() };
@@ -30,9 +31,10 @@ type Refs = {
 };
 
 let refsCache: { refs: Refs; at: number } | null = null;
+const REFS_TTL_MS = 300_000;
 
 export async function refs(): Promise<Refs> {
-  if (refsCache && Date.now() - refsCache.at < 60_000) return refsCache.refs;
+  if (refsCache && Date.now() - refsCache.at < REFS_TTL_MS) return refsCache.refs;
   const [cats, cons, awards] = await Promise.all([
     db().from("categories").select("id, slug"),
     db().from("constraints").select("id, slug"),
@@ -56,11 +58,12 @@ export async function refs(): Promise<Refs> {
 // ---------------------------------------------------------------- live state
 
 /**
- * The event state, cached for a moment: with ~50 participants polling,
- * the database sees about one query per second instead of fifty.
+ * The event state, cached for 2.5 s: with ~100 participants polling,
+ * the database sees at most ~0.4 queries per second instead of dozens.
+ * Any local mutation calls invalidateLive() so changes are visible immediately.
  */
 let liveCache: { state: EventState; at: number } | null = null;
-const LIVE_TTL_MS = 600;
+const LIVE_TTL_MS = 2_500;
 
 /**
  * Splits optional embedded demo telemetry (`_telemetry`) stored inside
@@ -114,10 +117,30 @@ export async function liveState(fresh = false): Promise<EventState> {
   return promise;
 }
 
+const liveInvalidationListeners = new Set<() => void>();
+const dataChangeListeners = new Set<() => void>();
+
+/** Registers a cache invalidator fired whenever live event state changes. */
+export function onLiveInvalidated(fn: () => void) {
+  liveInvalidationListeners.add(fn);
+}
+
+/** Registers a cache invalidator fired whenever event data (registrations, drafts, feedback…) changes. */
+export function onDataChanged(fn: () => void) {
+  dataChangeListeners.add(fn);
+}
+
+/** Call after non-live-state data writes so admin/overview caches stay fresh. */
+export function notifyDataChanged() {
+  for (const fn of dataChangeListeners) fn();
+}
+
 /** Call after a change so the next read is fresh. */
 export function invalidateLive() {
   liveCache = null;
   liveGen++;
+  for (const fn of liveInvalidationListeners) fn();
+  notifyDataChanged();
 }
 
 // ---------------------------------------------------------------- activity log

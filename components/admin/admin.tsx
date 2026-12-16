@@ -225,8 +225,8 @@ export function Admin() {
     }
   }, []);
 
-  // Real-time background poll: faster (2.5s) on live people/event tabs so new
-  // registrations, check-ins, edits, drawings, and category changes appear right away.
+  // Calm background poll: 15 s on live people/event tabs, 30 s elsewhere.
+  // Admin actions still update immediately without waiting for the poll.
   const liveTab =
     tab === "overview" ||
     tab === "event" ||
@@ -237,7 +237,7 @@ export function Admin() {
   useEffect(() => {
     if (!signedIn) return;
     void reload();
-    const id = setInterval(() => !document.hidden && void reload(), liveTab ? 2500 : 6000);
+    const id = setInterval(() => !document.hidden && void reload(), liveTab ? 15_000 : 30_000);
     const wake = () => {
       if (!document.hidden) void reload();
     };
@@ -250,11 +250,21 @@ export function Admin() {
     };
   }, [signedIn, reload, liveTab]);
 
-  // Reload immediately only when an external change bumped live.version past our snapshot.
+  // Throttle external live.version-triggered snapshot reloads to at most once
+  // every 8 s so bursts of votes or speaker demo strokes don't hammer the DB.
   const liveVersion = live?.version;
+  const lastVersionReload = useRef(0);
   useEffect(() => {
     if (!signedIn || liveVersion === undefined || liveVersion <= snapVersion.current) return;
-    void reload();
+    const elapsed = Date.now() - lastVersionReload.current;
+    const delay = elapsed >= 8_000 ? 0 : 8_000 - elapsed;
+    const t = setTimeout(() => {
+      if (!document.hidden) {
+        lastVersionReload.current = Date.now();
+        void reload();
+      }
+    }, delay);
+    return () => clearTimeout(t);
   }, [signedIn, reload, liveVersion]);
 
   const act = useCallback<Act>(

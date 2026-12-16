@@ -1,5 +1,13 @@
-// Rate limiting, IP bans and security events (stored in Postgres, so the
-// limits hold across server instances and restarts).
+// Rate limiting, IP bans and security events.
+//
+// Disk-IO budget design:
+//   - High-frequency session-scoped limits (draft, gallery, vote, host, admin…)
+//     use an O(1) bounded in-memory fixed-window counter so normal requests
+//     perform ZERO Postgres reads/writes. Breaches still log to security_events.
+//   - Security-critical IP/global limits (PIN brute force, registration,
+//     check-in, feedback) stay in Postgres so lockouts hold across instances.
+//   - Active IP bans are loaded in a single shared cache (30 s TTL) instead of
+//     one query per IP, invalidated immediately on any ban/unban mutation.
 import "server-only";
 import { cleanText } from "@/lib/validate";
 import { db, HttpError, ipIsTrusted, normalizeIp, runInBackground } from "./core";
@@ -11,6 +19,15 @@ import { exemptIps } from "./net";
  */
 export const isExempt = (ip: string) => ipIsTrusted() && exemptIps().has(normalizeIp(ip));
 
+// Optional listener notified when security data changes (e.g. admin snapshot cache).
+const securityListeners = new Set<() => void>();
+export function onSecurityChanged(fn: () => void) {
+  securityListeners.add(fn);
+}
+function notifySecurityChanged() {
+  for (const fn of securityListeners) fn();
+}
+
 // ---------------------------------------------------------------- events
 
 /** Records a security event for the administrator dashboard. Never throws. */
@@ -18,11 +35,12 @@ export async function securityEvent(ip: string, kind: string, detail?: string) {
   try {
     const cleanDetail = detail ? cleanText(detail, 300) : null;
     await db().from("security_events").insert({ ip: normalizeIp(ip), kind: cleanText(kind, 60), detail: cleanDetail });
+    notifySecurityChanged();
   } catch {
     // Logging must never break the request.
   }
   // Housekeeping now and then, scheduled via after() for serverless safety.
-  if (Math.random() < 0.02) {
+  if (Math.random() < 0.01) {
     runInBackground(async () => {
       await db().rpc("prune_security_data");
     }, "prune-security");
@@ -31,20 +49,44 @@ export async function securityEvent(ip: string, kind: string, detail?: string) {
 
 // ---------------------------------------------------------------- bans
 
-const banCache = new Map<string, { until: number; checked: number }>();
-const BAN_CACHE_MS = 5_000;
+const BAN_CACHE_MS = 30_000;
+let activeBans: { map: Map<string, number>; at: number } | null = null;
+let bansLoading: Promise<Map<string, number>> | null = null;
+
+export function invalidateBanCache() {
+  activeBans = null;
+}
+
+async function loadActiveBans(): Promise<Map<string, number>> {
+  const now = Date.now();
+  if (activeBans && now - activeBans.at < BAN_CACHE_MS) return activeBans.map;
+  if (bansLoading) return bansLoading;
+  const promise = (async () => {
+    const { data, error } = await db().from("ip_bans").select("ip, banned_until").gt("banned_until", new Date().toISOString());
+    if (error) {
+      console.error("[ip-bans]", error.message);
+      return activeBans?.map ?? new Map<string, number>();
+    }
+    const map = new Map<string, number>();
+    for (const row of data ?? []) {
+      map.set(normalizeIp(row.ip), new Date(row.banned_until).getTime());
+    }
+    activeBans = { map, at: Date.now() };
+    return map;
+  })();
+  bansLoading = promise;
+  promise.finally(() => {
+    if (bansLoading === promise) bansLoading = null;
+  });
+  return promise;
+}
 
 export async function bannedUntil(rawIp: string): Promise<number> {
   const ip = normalizeIp(rawIp);
   if (isExempt(ip) || ip === "unknown") return 0;
-  const cached = banCache.get(ip);
-  const now = Date.now();
-  if (cached && now - cached.checked < BAN_CACHE_MS) return cached.until > now ? cached.until : 0;
-  const { data } = await db().from("ip_bans").select("banned_until").eq("ip", ip).maybeSingle();
-  const until = data ? new Date(data.banned_until).getTime() : 0;
-  banCache.set(ip, { until, checked: now });
-  if (banCache.size > 5000) banCache.clear();
-  return until > now ? until : 0;
+  const map = await loadActiveBans();
+  const until = map.get(ip) ?? 0;
+  return until > Date.now() ? until : 0;
 }
 
 /** Throws 403 if the IP is banned. */
@@ -78,7 +120,8 @@ export async function banIp(
       { ip, reason: cleanReason, banned_until: until, created_by: by, ...(who ? { user_id: who.userId, label: cleanText(who.label, 80) } : {}) },
       { onConflict: "ip" },
     );
-  banCache.delete(ip);
+  invalidateBanCache();
+  notifySecurityChanged();
 }
 
 /** Lifts every address ban made for a participant. */
@@ -86,22 +129,71 @@ export async function unbanUser(userId: string) {
   const { data } = await db().from("ip_bans").delete().eq("user_id", userId).select("ip");
   for (const { ip } of data ?? []) {
     await db().from("rate_limits").delete().eq("key", `strike:${ip}`);
-    banCache.delete(ip);
   }
+  invalidateBanCache();
+  notifySecurityChanged();
 }
 
 export async function unbanIp(rawIp: string) {
   const ip = normalizeIp(rawIp);
   await db().from("ip_bans").delete().eq("ip", ip);
   await db().from("rate_limits").delete().eq("key", `strike:${ip}`);
-  banCache.delete(ip);
+  invalidateBanCache();
+  notifySecurityChanged();
 }
 
 // ---------------------------------------------------------------- limits
 
 type Hit = { allowed: boolean; hits: number; retryAfter: number };
 
-async function hit(key: string, max: number, windowSec: number, peek = false): Promise<Hit> {
+// Bounded in-memory fixed-window store for session-scoped rate limits (0 DB IO).
+type MemWindow = { start: number; hits: number; windowMs: number };
+const memLimits = new Map<string, MemWindow>();
+const MAX_MEM_LIMITS = 20_000;
+let lastMemSweep = 0;
+
+function sweepMemLimits(now: number) {
+  if (memLimits.size < 4_000 || now - lastMemSweep < 30_000) return;
+  lastMemSweep = now;
+  for (const [k, w] of memLimits) {
+    if (now - w.start >= w.windowMs) memLimits.delete(k);
+  }
+}
+
+export function hitMemory(key: string, max: number, windowSec: number, peek = false, now = Date.now()): Hit {
+  const windowMs = windowSec * 1000;
+  let w = memLimits.get(key);
+  if (peek) {
+    if (!w || now - w.start >= windowMs) return { allowed: true, hits: 0, retryAfter: 0 };
+    return {
+      allowed: w.hits < max,
+      hits: w.hits,
+      retryAfter: Math.max(0, Math.ceil((w.start + windowMs - now) / 1000)),
+    };
+  }
+  if (!w || now - w.start >= windowMs) {
+    if (!w && memLimits.size >= MAX_MEM_LIMITS) {
+      const oldest = memLimits.keys().next().value;
+      if (oldest !== undefined) memLimits.delete(oldest);
+    }
+    w = { start: now, hits: 0, windowMs };
+    memLimits.set(key, w);
+  }
+  w.hits++;
+  sweepMemLimits(now);
+  return {
+    allowed: w.hits <= max,
+    hits: w.hits,
+    retryAfter: Math.max(0, Math.ceil((w.start + windowMs - now) / 1000)),
+  };
+}
+
+/** Clears in-memory session rate limits (used in tests or full resets). */
+export function clearMemoryRateLimits() {
+  memLimits.clear();
+}
+
+async function hitDb(key: string, max: number, windowSec: number, peek = false): Promise<Hit> {
   const { data, error } = await db().rpc("rate_limit_hit", {
     p_key: key,
     p_limit: max,
@@ -132,7 +224,7 @@ async function strike(rawIp: string, reason: string) {
   const ip = normalizeIp(rawIp);
   // An untrusted IP may be someone else's, claimed to get them banned.
   if (isExempt(ip) || ip === "unknown" || !ipIsTrusted()) return;
-  const s = await hit(`strike:${ip}`, STRIKES.max, STRIKES.windowSec);
+  const s = await hitDb(`strike:${ip}`, STRIKES.max, STRIKES.windowSec);
   if (!s.allowed) {
     await banIp(ip, STRIKES.banMinutes, `Automatic: repeated abuse (${reason})`, "system");
     await securityEvent(ip, "ip-banned", `${STRIKES.banMinutes} min, after repeated: ${reason}`);
@@ -151,22 +243,20 @@ export async function enforce(limit: Limit, subject: string, ip: string, message
   const pauseKey = `pause:${subject}`;
   let r: Hit;
   if (limit.scope === "session") {
-    // Run pause peek and action hit in parallel (saves 1 DB round-trip per request).
-    const [paused, hitRes] = await Promise.all([
-      hit(pauseKey, SESSION_PAUSE.max, SESSION_PAUSE.windowSec, true),
-      hit(`${limit.name}:${subject}`, limit.max, limit.windowSec),
-    ]);
+    // Session-scoped limits stay in memory to avoid Postgres Disk IO on every
+    // autosave, gallery read, vote, or dashboard poll.
+    const paused = hitMemory(pauseKey, SESSION_PAUSE.max, SESSION_PAUSE.windowSec, true);
     if (!paused.allowed) {
       throw new HttpError(429, "Too many requests from this device. Please wait a few minutes.", undefined, paused.retryAfter || 60);
     }
-    r = hitRes;
+    r = hitMemory(`${limit.name}:${subject}`, limit.max, limit.windowSec);
   } else {
-    r = await hit(`${limit.name}:${subject}`, limit.max, limit.windowSec);
+    r = await hitDb(`${limit.name}:${subject}`, limit.max, limit.windowSec);
   }
   if (r.allowed) return;
   if (r.hits === limit.max + 1) await securityEvent(ip, "rate-limited", `${limit.name} (${limit.max}/${limit.windowSec}s)`);
   if (limit.scope === "session") {
-    const p = await hit(pauseKey, SESSION_PAUSE.max, SESSION_PAUSE.windowSec);
+    const p = hitMemory(pauseKey, SESSION_PAUSE.max, SESSION_PAUSE.windowSec);
     if (p.hits === SESSION_PAUSE.max) await securityEvent(ip, "session-paused", `${limit.name}: ${SESSION_PAUSE.windowSec / 60} min`);
   } else if (limit.scope === "ip") {
     await strike(ip, limit.name);
@@ -177,19 +267,19 @@ export async function enforce(limit: Limit, subject: string, ip: string, message
 /** Throws 429 if `subject` already used up `limit` (doesn't count a hit). */
 export async function assertUnder(limit: Limit, subject: string, ip: string, message: string) {
   if (isExempt(ip)) return;
-  const r = await hit(`${limit.name}:${subject}`, limit.max, limit.windowSec, true);
+  const r = await hitDb(`${limit.name}:${subject}`, limit.max, limit.windowSec, true);
   if (!r.allowed) throw new HttpError(429, message, undefined, r.retryAfter || limit.windowSec);
 }
 
 /** Counts one use of `limit` without refusing anything (checked with assertUnder). */
 export async function countHit(limit: Limit, subject: string) {
-  await hit(`${limit.name}:${subject}`, limit.max, limit.windowSec);
+  await hitDb(`${limit.name}:${subject}`, limit.max, limit.windowSec);
 }
 
 /** Counts a failure (wrong PIN, unknown number…) against `limit`. */
 export async function recordFailure(limit: Limit, subject: string, ip: string) {
   if (isExempt(ip)) return;
-  const r = await hit(`${limit.name}:${subject}`, limit.max, limit.windowSec);
+  const r = await hitDb(`${limit.name}:${subject}`, limit.max, limit.windowSec);
   if (r.hits === limit.max) {
     await securityEvent(ip, "lockout", `${limit.name}: ${limit.max} failures in ${limit.windowSec}s`);
     if (limit.scope === "ip") await strike(ip, limit.name);
@@ -199,31 +289,31 @@ export async function recordFailure(limit: Limit, subject: string, ip: string) {
 /** Logs a global anomaly alert without locking out legitimate team logins. */
 export async function recordGlobalAlert(limit: Limit, subject: string, ip: string, eventKind: string) {
   if (isExempt(ip)) return;
-  const r = await hit(`${limit.name}:${subject}`, limit.max, limit.windowSec);
+  const r = await hitDb(`${limit.name}:${subject}`, limit.max, limit.windowSec);
   if (r.hits === limit.max) {
     await securityEvent(ip, eventKind, `${subject}: ${limit.max} failures in ${limit.windowSec}s`);
   }
 }
 
-// Limits per action. Many participants share the venue's Wi-Fi (one public
-// IP behind NAT), so per-IP limits are generous and the tight ones are per
-// participant or count failures only.
+// Limits per action (slower/stricter ceilings to protect database Disk IO).
+// Many participants share the venue's Wi-Fi (one public IP behind NAT), so
+// per-IP limits stay large enough for the room while per-session limits are tight.
 export const LIMITS = {
-  register: { name: "register:ip", max: 80, windowSec: 600, scope: "ip" },
-  registerGlobal: { name: "register:all", max: 400, windowSec: 3600, scope: "global" },
-  checkInFailures: { name: "checkin-fail:ip", max: 40, windowSec: 600, scope: "ip" },
-  checkInIp: { name: "checkin:ip", max: 200, windowSec: 600, scope: "ip" },
+  register: { name: "register:ip", max: 50, windowSec: 600, scope: "ip" },
+  registerGlobal: { name: "register:all", max: 300, windowSec: 3600, scope: "global" },
+  checkInFailures: { name: "checkin-fail:ip", max: 25, windowSec: 600, scope: "ip" },
+  checkInIp: { name: "checkin:ip", max: 120, windowSec: 600, scope: "ip" },
   pinFailuresIp: { name: "pin-fail:ip", max: 6, windowSec: 900, scope: "ip" },
   // Alert-only threshold (never globally locks out legitimate organizers/admin).
   pinFailuresRoleAlert: { name: "pin-fail:role", max: 25, windowSec: 3600, scope: "global" },
   // Public feedback form: the whole room may send it at the end, from one IP.
-  feedback: { name: "feedback:ip", max: 60, windowSec: 600, scope: "ip" },
-  feedbackGlobal: { name: "feedback:all", max: 300, windowSec: 3600, scope: "global" },
-  profile: { name: "profile:session", max: 30, windowSec: 60, scope: "session" },
-  draft: { name: "draft:session", max: 120, windowSec: 60, scope: "session" },
-  submit: { name: "submit:session", max: 10, windowSec: 60, scope: "session" },
-  vote: { name: "vote:session", max: 20, windowSec: 60, scope: "session" },
-  gallery: { name: "gallery:session", max: 60, windowSec: 60, scope: "session" },
-  host: { name: "host:session", max: 900, windowSec: 60, scope: "session" },
-  admin: { name: "admin:session", max: 600, windowSec: 60, scope: "session" },
+  feedback: { name: "feedback:ip", max: 30, windowSec: 600, scope: "ip" },
+  feedbackGlobal: { name: "feedback:all", max: 200, windowSec: 3600, scope: "global" },
+  profile: { name: "profile:session", max: 12, windowSec: 60, scope: "session" },
+  draft: { name: "draft:session", max: 10, windowSec: 60, scope: "session" },
+  submit: { name: "submit:session", max: 5, windowSec: 60, scope: "session" },
+  vote: { name: "vote:session", max: 8, windowSec: 60, scope: "session" },
+  gallery: { name: "gallery:session", max: 15, windowSec: 60, scope: "session" },
+  host: { name: "host:session", max: 120, windowSec: 60, scope: "session" },
+  admin: { name: "admin:session", max: 120, windowSec: 60, scope: "session" },
 } satisfies Record<string, Limit>;

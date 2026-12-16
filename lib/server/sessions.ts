@@ -10,6 +10,9 @@ const PARTICIPANT = "pl_sid";
 const TEAM = "pl_team";
 const PARTICIPANT_TTL_S = 3 * 24 * 3600;
 const TEAM_TTL_S = 12 * 3600;
+// The administrator stays signed in until they sign out (or the admin PIN
+// changes): 400 days is the longest a browser keeps a cookie.
+const ADMIN_TTL_S = 400 * 24 * 3600;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /** `__Host-` cookies are bound to this exact origin (needs HTTPS). */
@@ -60,11 +63,32 @@ export type ParticipantRow = {
 
 export type ParticipantSession = { sessionId: string; tokenHash: string; user: ParticipantRow };
 
+// Short-lived in-memory session caches cut repeated DB joins on every poll/save.
+// Invalidated immediately whenever a session is opened/closed or a user is edited/blocked.
+const PARTICIPANT_SESSION_TTL_MS = 10_000;
+const MAX_PARTICIPANT_CACHE = 2_000;
+const participantSessionCache = new Map<string, { session: ParticipantSession; expiresAt: number; cachedAt: number }>();
+
+export function invalidateParticipantSessions(userId?: string) {
+  if (!userId) {
+    participantSessionCache.clear();
+    return;
+  }
+  for (const [k, v] of participantSessionCache) {
+    if (v.session.user.id === userId) participantSessionCache.delete(k);
+  }
+}
+
 /** The signed-in participant, or null (no cookie, revoked, expired, blocked, wrong event). */
 export async function readParticipant(req: NextRequest): Promise<ParticipantSession | null> {
   const token = readToken(req, PARTICIPANT);
   if (!token) return null;
   const tokenHash = hashToken(token);
+  const now = Date.now();
+  const cached = participantSessionCache.get(tokenHash);
+  if (cached && now - cached.cachedAt < PARTICIPANT_SESSION_TTL_MS && cached.expiresAt > now) {
+    return cached.session;
+  }
   const [res, eventId] = await Promise.all([
     db()
       .from("sessions")
@@ -76,12 +100,29 @@ export async function readParticipant(req: NextRequest): Promise<ParticipantSess
     currentEventId(),
   ]);
   const { data } = check(res, "read session");
-  if (!data || data.status !== "active" || new Date(data.expires_at).getTime() < Date.now()) return null;
+  const expiresAt = data ? new Date(data.expires_at).getTime() : 0;
+  if (!data || data.status !== "active" || expiresAt < Date.now()) {
+    participantSessionCache.delete(tokenHash);
+    return null;
+  }
   const user = data.user as unknown as ParticipantRow & { registration: { blocked: boolean } };
-  if (user.registration.blocked || user.event_id !== eventId || data.event_id !== eventId) return null;
+  if (user.registration.blocked || user.event_id !== eventId || data.event_id !== eventId) {
+    participantSessionCache.delete(tokenHash);
+    return null;
+  }
   const { registration: _omit, ...row } = user;
   void _omit;
-  return { sessionId: data.id, tokenHash, user: { ...row, draft_cleared_at: Number(row.draft_cleared_at) } };
+  const session: ParticipantSession = {
+    sessionId: data.id,
+    tokenHash,
+    user: { ...row, draft_cleared_at: Number(row.draft_cleared_at) },
+  };
+  if (participantSessionCache.size >= MAX_PARTICIPANT_CACHE) {
+    const oldest = participantSessionCache.keys().next().value;
+    if (oldest !== undefined) participantSessionCache.delete(oldest);
+  }
+  participantSessionCache.set(tokenHash, { session, expiresAt, cachedAt: Date.now() });
+  return session;
 }
 
 export async function requireParticipant(req: NextRequest): Promise<ParticipantSession> {
@@ -99,7 +140,9 @@ export async function openParticipantSession(
   // Revoke any previous participant token presented by this browser.
   const prev = readToken(req, PARTICIPANT);
   if (prev) {
-    await db().from("sessions").update({ status: "closed" }).eq("session_token", hashToken(prev));
+    const prevHash = hashToken(prev);
+    participantSessionCache.delete(prevHash);
+    await db().from("sessions").update({ status: "closed" }).eq("session_token", prevHash);
   }
   const token = newToken();
   check(
@@ -120,7 +163,11 @@ export async function openParticipantSession(
 
 export async function closeParticipantSession(req: NextRequest, res: NextResponse) {
   const token = readToken(req, PARTICIPANT);
-  if (token) await db().from("sessions").update({ status: "closed" }).eq("session_token", hashToken(token));
+  if (token) {
+    const hash = hashToken(token);
+    participantSessionCache.delete(hash);
+    await db().from("sessions").update({ status: "closed" }).eq("session_token", hash);
+  }
   clearCookie(res, req, PARTICIPANT);
 }
 
@@ -134,19 +181,45 @@ export function participantTokenHash(req: NextRequest): string | null {
 
 export type TeamSession = { id: string; role: TeamRole; tokenHash: string };
 
+const TEAM_SESSION_TTL_MS = 15_000;
+const MAX_TEAM_CACHE = 200;
+const teamSessionCache = new Map<string, { session: TeamSession; expiresAt: number; cachedAt: number }>();
+
+export function invalidateTeamSessions() {
+  teamSessionCache.clear();
+}
+
 export async function readTeam(req: NextRequest): Promise<TeamSession | null> {
   const token = readToken(req, TEAM);
   if (!token) return null;
   const tokenHash = hashToken(token);
+  const now = Date.now();
+  const cached = teamSessionCache.get(tokenHash);
+  if (cached && now - cached.cachedAt < TEAM_SESSION_TTL_MS && cached.expiresAt > now) {
+    return cached.session;
+  }
   const [sessionRes, settingsRes] = await Promise.all([
     db().from("team_sessions").select("id, role, host_epoch, expires_at, revoked_at").eq("token_hash", tokenHash).maybeSingle(),
     db().from("app_settings").select("host_epoch").eq("id", true).maybeSingle(),
   ]);
   const { data: s } = check(sessionRes, "read team session");
   const { data: settings } = check(settingsRes, "read team settings");
-  if (!s || s.revoked_at || new Date(s.expires_at).getTime() < Date.now()) return null;
-  if (s.role === "host" && s.host_epoch !== settings?.host_epoch) return null;
-  return { id: s.id, role: s.role as TeamRole, tokenHash };
+  const expiresAt = s ? new Date(s.expires_at).getTime() : 0;
+  if (!s || s.revoked_at || expiresAt < Date.now()) {
+    teamSessionCache.delete(tokenHash);
+    return null;
+  }
+  if (s.role === "host" && s.host_epoch !== settings?.host_epoch) {
+    teamSessionCache.delete(tokenHash);
+    return null;
+  }
+  const session: TeamSession = { id: s.id, role: s.role as TeamRole, tokenHash };
+  if (teamSessionCache.size >= MAX_TEAM_CACHE) {
+    const oldest = teamSessionCache.keys().next().value;
+    if (oldest !== undefined) teamSessionCache.delete(oldest);
+  }
+  teamSessionCache.set(tokenHash, { session, expiresAt, cachedAt: Date.now() });
+  return session;
 }
 
 /** Host powers: hosts and the administrator. */
@@ -167,9 +240,12 @@ export async function openTeamSession(req: NextRequest, res: NextResponse, role:
   // doesn't leak active tokens or inflate host session counts.
   const prev = readToken(req, TEAM);
   if (prev) {
-    await db().from("team_sessions").update({ revoked_at: new Date().toISOString() }).eq("token_hash", hashToken(prev));
+    const prevHash = hashToken(prev);
+    teamSessionCache.delete(prevHash);
+    await db().from("team_sessions").update({ revoked_at: new Date().toISOString() }).eq("token_hash", prevHash);
   }
   const token = newToken();
+  const ttl = role === "admin" ? ADMIN_TTL_S : TEAM_TTL_S;
   const { data: settings } = check(await db().from("app_settings").select("host_epoch").eq("id", true).single(), "read host epoch");
   check(
     await db()
@@ -180,15 +256,19 @@ export async function openTeamSession(req: NextRequest, res: NextResponse, role:
         host_epoch: settings.host_epoch,
         ip,
         user_agent: (req.headers.get("user-agent") ?? "").slice(0, 300),
-        expires_at: new Date(Date.now() + TEAM_TTL_S * 1000).toISOString(),
+        expires_at: new Date(Date.now() + ttl * 1000).toISOString(),
       }),
     "open team session",
   );
-  setCookie(res, req, TEAM, token, TEAM_TTL_S);
+  setCookie(res, req, TEAM, token, ttl);
 }
 
 export async function closeTeamSession(req: NextRequest, res: NextResponse) {
   const token = readToken(req, TEAM);
-  if (token) await db().from("team_sessions").update({ revoked_at: new Date().toISOString() }).eq("token_hash", hashToken(token));
+  if (token) {
+    const hash = hashToken(token);
+    teamSessionCache.delete(hash);
+    await db().from("team_sessions").update({ revoked_at: new Date().toISOString() }).eq("token_hash", hash);
+  }
   clearCookie(res, req, TEAM);
 }

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getMe, signOut, type Me } from "@/lib/api";
+import { getMeLite, signOut, type Me } from "@/lib/api";
 import { briefCopy } from "@/lib/brief-i18n";
 import { DEFAULT_PALETTE, constraintInfo } from "@/lib/catalog";
 import {
@@ -90,6 +90,7 @@ function pickInitial(me: Me): {
 
 const STATUS_STYLE: Record<SaveStatus, string> = {
   idle: "!bg-night-3 !text-cream",
+  local: "!bg-cyan !text-ink",
   saving: "!bg-cream",
   saved: "!bg-success",
   offline: "!bg-sun",
@@ -206,13 +207,16 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const brief = briefCopy(briefLocale);
   const [dismissedAnnouncement, setDismissedAnnouncement] = useState<string | null>(null);
 
-  // Immediately kick out if the admin blocks or signs out this participant,
-  // sync admin updates to pseudonym/category, and clear local canvas if cleared.
-  const liveVersion = live?.version;
-  useEffect(() => {
-    if (liveVersion === undefined) return;
+  // Periodically check (lightweight `?lite=1`, no artwork/layers read) whether
+  // the admin blocked/signed out this participant, changed pseudonym/category,
+  // or cleared the draft. Avoids firing on every `live.version` bump (such as
+  // speaker demo strokes or gallery votes), which previously caused a room-wide
+  // thundering herd of heavy `artworks` reads.
+  const challengeStatus = live?.challenge.status;
+  const maintenanceOn = live?.maintenance.on;
+  const checkMeLite = useCallback(() => {
     let cancelled = false;
-    getMe().then(
+    getMeLite().then(
       (m) => {
         if (cancelled) return;
         if (!m) {
@@ -245,7 +249,34 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveVersion, onUnauthorized, participant.id]);
+  }, [onUnauthorized, participant.id]);
+
+  // Re-check when challenge phase or maintenance flips (e.g. challenge reset clears categories).
+  const initialPhaseSync = useRef(true);
+  useEffect(() => {
+    if (challengeStatus === undefined) return;
+    if (initialPhaseSync.current) {
+      initialPhaseSync.current = false;
+      return;
+    }
+    const jitter = Math.floor(Math.random() * 4_000);
+    let cancelReq: (() => void) | undefined;
+    const t = setTimeout(() => {
+      cancelReq = checkMeLite();
+    }, jitter);
+    return () => {
+      clearTimeout(t);
+      cancelReq?.();
+    };
+  }, [challengeStatus, maintenanceOn, checkMeLite]);
+
+  // Calm background check every 45 s (only while tab is visible).
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!document.hidden) checkMeLite();
+    }, 45_000);
+    return () => clearInterval(id);
+  }, [checkMeLite]);
 
   // ---------------------------------------------------------- autosave & timelapse capture
   // Every change to the pixels or layers (not the selection) is saved locally
@@ -454,7 +485,12 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
           {live && <ChallengeTimer challenge={live.challenge} />}
-          <span className={`badge ${STATUS_STYLE[status]}`} role="status" aria-live="polite">
+          <span
+            className={`badge ${STATUS_STYLE[status]}`}
+            role="status"
+            aria-live="polite"
+            title="Saved immediately on this device · Cloud backup every 12 minutes"
+          >
             {STATUS_LABEL[status]}
           </span>
           <button

@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { FeedbackItem } from "@/lib/api-types";
 import { FEEDBACK, parseFeedback, type FeedbackImageType } from "@/lib/feedback";
 import { check, db, fetchAll, HttpError, readJson } from "./core";
-import { activity, currentEventId } from "./event";
+import { activity, currentEventId, notifyDataChanged } from "./event";
 import { assertUnder, countHit, enforce, LIMITS, securityEvent } from "./security";
 import { requireAdmin } from "./sessions";
 
@@ -124,6 +124,7 @@ export async function submitFeedback(req: NextRequest, ip: string) {
   check({ error }, "save feedback");
   await countHit(LIMITS.feedbackGlobal, "all");
   await activity("system", `New feedback: ${value.rating}/5${photos.length ? ` with ${photos.length} photo(s)` : ""}`);
+  notifyDataChanged();
   return { ok: true };
 }
 
@@ -187,6 +188,7 @@ export async function deleteFeedback(feedbackId: string) {
   if (!row) throw new HttpError(404, "This feedback no longer exists.");
   check(await db().from("feedback").delete().eq("id", feedbackId), "delete feedback");
   await removePhotos(row.image_paths ?? []);
+  notifyDataChanged();
 }
 
 /** Deletes every entry and every photo. Returns how many entries were removed. */
@@ -204,5 +206,6 @@ export async function clearFeedback(): Promise<number> {
     const { data: files } = await db().storage.from(BUCKET).list(f.name, { limit: 100 });
     await removePhotos((files ?? []).map((x) => `${f.name}/${x.name}`));
   }
+  notifyDataChanged();
   return rows.length;
 }

@@ -8,10 +8,10 @@ import { parseDemoTelemetry } from "@/lib/demo-telemetry";
 import type { CategoryId, ConstraintId, EventState } from "@/lib/types";
 import { parsePixelDoc } from "@/lib/validate";
 import { check, db, fetchAll, HttpError, readJson } from "./core";
-import { activity, currentEventId, invalidateLive, liveState, refs } from "./event";
+import { activity, currentEventId, invalidateLive, liveState, onDataChanged, onLiveInvalidated, refs } from "./event";
 import { pixelDocSchema } from "./participant";
 import { assertUnder, enforce, LIMITS, recordFailure, recordGlobalAlert, securityEvent } from "./security";
-import { closeTeamSession, openTeamSession, readTeam, requireHost, type TeamSession } from "./sessions";
+import { closeTeamSession, invalidateParticipantSessions, openTeamSession, readTeam, requireHost, type TeamSession } from "./sessions";
 
 // ---------------------------------------------------------------- sign-in
 
@@ -200,6 +200,7 @@ export async function patchState(req: NextRequest, ip: string): Promise<EventSta
     const keepIds = [...new Set((submitted ?? []).map((s) => s.user_id).filter(Boolean))];
     const q = db().from("users").update({ category_id: null }).eq("event_id", eventId);
     check(await (keepIds.length ? q.not("id", "in", `(${keepIds.join(",")})`) : q), "reset participant categories");
+    invalidateParticipantSessions();
   }
 
   if (patch.guide) {
@@ -267,83 +268,113 @@ export async function patchState(req: NextRequest, ip: string): Promise<EventSta
 
 // ---------------------------------------------------------------- overview
 
-/** Seconds since the last poll for a participant to count as online. */
-export const ONLINE_WINDOW_S = 20;
+/** Seconds since the last presence ping for a participant to count as online (matches 90 s TOUCH_EVERY_MS). */
+export const ONLINE_WINDOW_S = 180;
+
+const OVERVIEW_CACHE_TTL_MS = 5_000;
+let overviewCache: { data: Overview; at: number } | null = null;
+let overviewLoading: { promise: Promise<Overview>; gen: number } | null = null;
+let overviewGen = 0;
+
+function invalidateOverview() {
+  overviewCache = null;
+  overviewGen++;
+}
+onLiveInvalidated(invalidateOverview);
+onDataChanged(invalidateOverview);
+
+async function loadOverview(): Promise<Overview> {
+  if (overviewCache && Date.now() - overviewCache.at < OVERVIEW_CACHE_TTL_MS) return overviewCache.data;
+  if (overviewLoading && overviewLoading.gen === overviewGen) return overviewLoading.promise;
+  const gen = overviewGen;
+  const promise = (async (): Promise<Overview> => {
+    const eventId = await currentEventId();
+    const r = await refs();
+    const since = new Date(Date.now() - ONLINE_WINDOW_S * 1000).toISOString();
+    const [regs, users, online, votes, subs] = await Promise.all([
+      db().from("registrations").select("id", { count: "exact", head: true }).eq("event_id", eventId),
+      fetchAll<{ category_id: string | null }>(
+        (from, to) => db().from("users").select("category_id").eq("event_id", eventId).range(from, to),
+        "users",
+      ),
+      db().from("users").select("id", { count: "exact", head: true }).eq("event_id", eventId).gte("last_seen_at", since),
+      fetchAll<{ submission_id: string }>(
+        (from, to) => db().from("votes").select("submission_id").eq("event_id", eventId).range(from, to),
+        "votes",
+      ),
+      fetchAll<{
+        id: string;
+        gallery_number: number;
+        title: string;
+        category_id: string | null;
+        pixel_data: unknown;
+        before_pixel_data: unknown;
+        constraint_id: string | null;
+        submitted_at: string;
+        hidden: boolean;
+        compliance: string | null;
+        user: { pseudonym: string | null };
+      }>(
+        (from, to) =>
+          db()
+            .from("submissions")
+            .select("id, gallery_number, title, category_id, pixel_data, before_pixel_data, constraint_id, submitted_at, hidden, compliance, user:users!inner(pseudonym)")
+            .eq("event_id", eventId)
+            .order("gallery_number")
+            .range(from, to) as PromiseLike<{ data: never[] | null; error: { message: string; code?: string } | null }>,
+        "submissions",
+      ),
+    ]);
+    check(regs, "registrations");
+    check(online, "online");
+    const byCategory: Overview["byCategory"] = {};
+    for (const u of users) {
+      const slug = u.category_id ? r.categorySlug.get(u.category_id) : null;
+      if (slug) byCategory[slug] = (byCategory[slug] ?? 0) + 1;
+    }
+    const counts = new Map<string, number>();
+    for (const v of votes) counts.set(v.submission_id, (counts.get(v.submission_id) ?? 0) + 1);
+    const data: Overview = {
+      registrations: regs.count ?? 0,
+      participants: users.length,
+      online: online.count ?? 0,
+      byCategory,
+      votesCast: votes.length,
+      submissions: subs.flatMap((s) => {
+        const doc = parsePixelDoc(s.pixel_data);
+        if (!doc) return [];
+        return [
+          {
+            id: s.id,
+            number: s.gallery_number,
+            title: s.title,
+            pseudonym: (s.user as unknown as { pseudonym: string | null }).pseudonym ?? "—",
+            category: ((s.category_id && r.categorySlug.get(s.category_id)) || "objects") as CategoryId,
+            doc,
+            before: s.before_pixel_data ? parsePixelDoc(s.before_pixel_data) : null,
+            constraintId: s.constraint_id ? (r.constraintSlug.get(s.constraint_id) ?? null) : null,
+            submittedAt: s.submitted_at,
+            votes: counts.get(s.id) ?? 0,
+            hidden: !!s.hidden,
+            compliance: s.compliance,
+          },
+        ];
+      }),
+    };
+    if (gen === overviewGen) overviewCache = { data, at: Date.now() };
+    return data;
+  })();
+  const loading = { promise, gen };
+  overviewLoading = loading;
+  promise.then(
+    () => { if (overviewLoading === loading) overviewLoading = null; },
+    () => { if (overviewLoading === loading) overviewLoading = null; },
+  );
+  return promise;
+}
 
 export async function overview(req: NextRequest, ip: string): Promise<Overview> {
   const team = await requireHost(req);
   await enforce(LIMITS.host, team.id, ip);
-  const eventId = await currentEventId();
-  const r = await refs();
-  const since = new Date(Date.now() - ONLINE_WINDOW_S * 1000).toISOString();
-  const [regs, users, online, votes, subs] = await Promise.all([
-    db().from("registrations").select("id", { count: "exact", head: true }).eq("event_id", eventId),
-    fetchAll<{ category_id: string | null }>(
-      (from, to) => db().from("users").select("category_id").eq("event_id", eventId).range(from, to),
-      "users",
-    ),
-    db().from("users").select("id", { count: "exact", head: true }).eq("event_id", eventId).gte("last_seen_at", since),
-    fetchAll<{ submission_id: string }>(
-      (from, to) => db().from("votes").select("submission_id").eq("event_id", eventId).range(from, to),
-      "votes",
-    ),
-    fetchAll<{
-      id: string;
-      gallery_number: number;
-      title: string;
-      category_id: string | null;
-      pixel_data: unknown;
-      before_pixel_data: unknown;
-      constraint_id: string | null;
-      submitted_at: string;
-      hidden: boolean;
-      compliance: string | null;
-      user: { pseudonym: string | null };
-    }>(
-      (from, to) =>
-        db()
-          .from("submissions")
-          .select("id, gallery_number, title, category_id, pixel_data, before_pixel_data, constraint_id, submitted_at, hidden, compliance, user:users!inner(pseudonym)")
-          .eq("event_id", eventId)
-          .order("gallery_number")
-          .range(from, to) as PromiseLike<{ data: never[] | null; error: { message: string; code?: string } | null }>,
-      "submissions",
-    ),
-  ]);
-  check(regs, "registrations");
-  check(online, "online");
-  const byCategory: Overview["byCategory"] = {};
-  for (const u of users) {
-    const slug = u.category_id ? r.categorySlug.get(u.category_id) : null;
-    if (slug) byCategory[slug] = (byCategory[slug] ?? 0) + 1;
-  }
-  const counts = new Map<string, number>();
-  for (const v of votes) counts.set(v.submission_id, (counts.get(v.submission_id) ?? 0) + 1);
-  return {
-    registrations: regs.count ?? 0,
-    participants: users.length,
-    online: online.count ?? 0,
-    byCategory,
-    votesCast: votes.length,
-    submissions: subs.flatMap((s) => {
-      const doc = parsePixelDoc(s.pixel_data);
-      if (!doc) return [];
-      return [
-        {
-          id: s.id,
-          number: s.gallery_number,
-          title: s.title,
-          pseudonym: (s.user as unknown as { pseudonym: string | null }).pseudonym ?? "—",
-          category: ((s.category_id && r.categorySlug.get(s.category_id)) || "objects") as CategoryId,
-          doc,
-          before: s.before_pixel_data ? parsePixelDoc(s.before_pixel_data) : null,
-          constraintId: s.constraint_id ? (r.constraintSlug.get(s.constraint_id) ?? null) : null,
-          submittedAt: s.submitted_at,
-          votes: counts.get(s.id) ?? 0,
-          hidden: !!s.hidden,
-          compliance: s.compliance,
-        },
-      ];
-    }),
-  };
+  return loadOverview();
 }

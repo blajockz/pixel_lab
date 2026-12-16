@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getGallery, getMe, getTeamRole, vote } from "@/lib/api";
 import { CATEGORIES, categoryName, constraintInfo } from "@/lib/catalog";
 import { downloadCollectorCard } from "@/lib/collector-card";
@@ -182,34 +182,71 @@ export function Gallery() {
   }, []);
 
   const [reloads, setReloads] = useState(0);
+  const lastGalleryFetch = useRef(0);
+  const galleryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Reload whenever the organizers change something (gallery, vote, awards).
-  const version = live?.version;
+  const fetchGallery = useCallback(
+    (cancelledRef: { current: boolean }) => {
+      lastGalleryFetch.current = Date.now();
+      getGallery(organizer).then(
+        (g) => {
+          if (cancelledRef.current) return;
+          setClosed(false);
+          setGallery(g);
+        },
+        (err) => {
+          if (cancelledRef.current) return;
+          if (err instanceof ApiError && err.status === 401) {
+            router.replace("/access");
+            return;
+          }
+          if (err instanceof ApiError && err.status === 409) {
+            setClosed(true);
+            setGallery(null);
+          }
+        },
+      );
+    },
+    [organizer, router],
+  );
+
+  // Reload immediately on meaningful gallery/voting/awards phase transitions or own vote.
+  const galleryOpen = live?.galleryOpen;
+  const votingOpen = live?.votingOpen;
+  const awardsKey = live ? `${live.awards.revealed}:${live.awards.bestPixelArt ?? ""}:${live.awards.mostCreative ?? ""}` : "";
   useEffect(() => {
     if (!allowed) return;
-    let cancelled = false;
-    getGallery(organizer).then(
-      (g) => {
-        if (cancelled) return;
-        setClosed(false);
-        setGallery(g);
-      },
-      (err) => {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) {
-          router.replace("/access");
-          return;
-        }
-        if (err instanceof ApiError && err.status === 409) {
-          setClosed(true);
-          setGallery(null);
-        }
-      },
-    );
+    const cancelledRef = { current: false };
+    fetchGallery(cancelledRef);
     return () => {
-      cancelled = true;
+      cancelledRef.current = true;
     };
-  }, [allowed, version, organizer, reloads, router]);
+  }, [allowed, organizer, reloads, galleryOpen, votingOpen, awardsKey, fetchGallery]);
+
+  // For other version bumps (e.g. new submissions or others voting), throttle
+  // reloads to at most once every 15 s (10 s for organizers) with jitter so a
+  // room of voters does not storm GET /api/gallery on every single vote.
+  const version = live?.version;
+  useEffect(() => {
+    if (!allowed || version === undefined) return;
+    if (lastGalleryFetch.current === 0) return;
+    const cancelledRef = { current: false };
+    const minGap = organizer ? 10_000 : 15_000;
+    const elapsed = Date.now() - lastGalleryFetch.current;
+    const delay = elapsed >= minGap ? Math.floor(Math.random() * 2_000) : minGap - elapsed + Math.floor(Math.random() * 2_000);
+    if (galleryTimer.current) clearTimeout(galleryTimer.current);
+    galleryTimer.current = setTimeout(() => {
+      galleryTimer.current = null;
+      if (!cancelledRef.current && !document.hidden) fetchGallery(cancelledRef);
+    }, delay);
+    return () => {
+      cancelledRef.current = true;
+      if (galleryTimer.current) {
+        clearTimeout(galleryTimer.current);
+        galleryTimer.current = null;
+      }
+    };
+  }, [allowed, version, organizer, fetchGallery]);
 
   async function onVote(id: string) {
     setVoting(true);
