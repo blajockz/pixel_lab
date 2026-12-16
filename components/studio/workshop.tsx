@@ -25,7 +25,7 @@ import { remainingMs, useLiveState, useNow } from "@/lib/use-live";
 import { downloadCollectorCard } from "@/lib/collector-card";
 import { KITS } from "@/lib/editor/kits";
 import type { CanvasSize, CategoryId, Draft, PixelDoc } from "@/lib/types";
-import { Editor } from "../editor/editor";
+import { Editor, type EditorSyncHandle } from "../editor/editor";
 import { blankLayer, docStateFrom, resizedState, storedLayers, useDocument } from "../editor/use-document";
 import { N7gdLogo } from "../n7gd-logo";
 import { PixelIcon } from "../pixel-icon";
@@ -36,7 +36,7 @@ import { CanvasSizeDialog } from "./canvas-size-dialog";
 import { CompetitionCategoryModal } from "./category-picker-modal";
 import { ChallengeBriefModal } from "./challenge-brief-modal";
 import { DemoArtModal } from "./demo-art-modal";
-import { DemoColorInspector, DemoLiveBanner } from "./demo-color-guide";
+import { DemoLearningPanel, DemoLiveBanner, type HostMatchPayload } from "./demo-color-guide";
 import {
   clearLocalDraft,
   forgetSyncedLocalDraft,
@@ -106,6 +106,8 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
   const [savedDemo, setSavedDemo] = useState<SavedDemoArt | null>(() => readSavedDemoArt(participant.id));
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoInspectorOpen, setDemoInspectorOpen] = useState(false);
+  const [demoInspectorTab, setDemoInspectorTab] = useState<"order" | "colors">("order");
+  const editorSyncRef = useRef<EditorSyncHandle | null>(null);
   const [initial] = useState(() => pickInitial(me));
   const [initialState] = useState(() => docStateFrom(initial.doc.size, docToGrid(initial.doc), initial.layers));
   const doc = useDocument(initialState);
@@ -342,7 +344,23 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       return;
     }
     setPrimary(hex);
-    setToast(`Selected ${hex.toUpperCase()} from animator's demo.`);
+    setToast(`Selected ${hex.toUpperCase()} from host's demo.`);
+  }
+
+  function matchHostTool(payload: HostMatchPayload) {
+    editorSyncRef.current?.applyHostTool({
+      tool: payload.tool,
+      settings: payload.settings,
+      symmetry: payload.symmetry,
+      preset: payload.preset,
+    });
+    if (payload.primary && !rules.check(payload.primary, grid)) {
+      setPrimary(payload.primary);
+    }
+    if (payload.secondary && !rules.check(payload.secondary, grid)) {
+      setSecondary(payload.secondary);
+    }
+    setToast(payload.label ? `Matched host: ${payload.label}` : "Matched host's current setup!");
   }
 
   // ---------------------------------------------------------- actions
@@ -542,17 +560,24 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           guide={guideLayer}
           onMessage={setToast}
           category={activeCategory}
+          hostTool={g?.active ? (g.telemetry?.current.tool ?? null) : null}
+          syncRef={editorSyncRef}
           notice={
             g?.active || info ? (
               <div className="space-y-1.5">
                 {g?.active && (
                   <DemoLiveBanner
                     doc={guideDoc}
+                    telemetry={g.telemetry}
                     latest={latestDemoStroke}
                     guideVisible={guideVisible}
                     onToggleGuide={() => setGuideVisible((v) => !v)}
                     onPickColor={pickDemoColor}
-                    onOpenInspector={() => setDemoInspectorOpen(true)}
+                    onMatchHost={matchHostTool}
+                    onOpenInspector={(initialTab = "order") => {
+                      setDemoInspectorTab(initialTab);
+                      setDemoInspectorOpen(true);
+                    }}
                   />
                 )}
                 {info && (
@@ -612,21 +637,23 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
           reference={
             showReference ? (
               <div className="space-y-2">
-                {guideDoc ? (
-                  <DemoColorInspector
+                {guideDoc || g?.telemetry ? (
+                  <DemoLearningPanel
                     doc={guideDoc}
+                    telemetry={g?.telemetry}
                     latest={latestDemoStroke}
                     onPickColor={pickDemoColor}
+                    onMatchHost={matchHostTool}
                     compact
                     surface="dark"
                   />
                 ) : (
                   <p className="border-2 border-dashed border-night-3 p-3 text-center text-xs text-lilac">
-                    The animator hasn&apos;t shared a demo yet.
+                    The host hasn&apos;t shared a demo yet.
                   </p>
                 )}
                 <p className="text-[0.7rem] text-lilac">
-                  Animator&apos;s demo{g?.active ? " — tap any colour or pixel to see its code & position and use it" : ""}.
+                  Host&apos;s demo{g?.active ? " — follow every tool, colour & position in learning order" : ""}.
                 </p>
                 {g?.active && (
                   <div className="grid grid-cols-2 gap-1.5">
@@ -842,19 +869,26 @@ export function Workshop({ me, onUnauthorized }: { me: Me; onUnauthorized: () =>
       />
 
       <Modal
-        open={demoInspectorOpen && !!guideDoc}
+        open={demoInspectorOpen && (!!guideDoc || !!g?.telemetry)}
         onClose={() => setDemoInspectorOpen(false)}
-        title="Animator demo · Colours & positions"
-        icon="picker"
+        title="Host demo · Learning order & positions"
+        icon="list"
         tone="cyan"
         wide
       >
-        {guideDoc && (
-          <DemoColorInspector
+        {(guideDoc || g?.telemetry) && (
+          <DemoLearningPanel
+            key={demoInspectorTab}
             doc={guideDoc}
+            telemetry={g?.telemetry}
             latest={latestDemoStroke}
+            initialTab={demoInspectorTab}
             onPickColor={(hex) => {
               pickDemoColor(hex);
+            }}
+            onMatchHost={(payload) => {
+              matchHostTool(payload);
+              setDemoInspectorOpen(false);
             }}
             surface="light"
           />

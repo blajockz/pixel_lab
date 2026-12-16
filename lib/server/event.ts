@@ -1,7 +1,9 @@
 // The current event, id ↔ slug maps, the cached live state and the log.
 import "server-only";
 import type { AuditEntry } from "@/lib/api-types";
+import { parseDemoTelemetry } from "@/lib/demo-telemetry";
 import type { CategoryId, ConstraintId, EventState } from "@/lib/types";
+import { parsePixelDoc } from "@/lib/validate";
 import { check, db, HttpError } from "./core";
 
 // ---------------------------------------------------------------- event
@@ -60,12 +62,34 @@ export async function refs(): Promise<Refs> {
 let liveCache: { state: EventState; at: number } | null = null;
 const LIVE_TTL_MS = 600;
 
+/**
+ * Splits optional embedded demo telemetry (`_telemetry`) stored inside
+ * `demo_guides.guide_data` out onto `guide.telemetry` so `guide.doc` stays a
+ * clean `PixelDoc | null` without requiring a schema migration.
+ */
+function normalizeGuide(state: EventState): EventState {
+  const rawDoc = state.guide?.doc as (Record<string, unknown> & { _telemetry?: unknown }) | null | undefined;
+  if (!rawDoc || typeof rawDoc !== "object") {
+    return { ...state, guide: { ...state.guide, doc: null, telemetry: null } };
+  }
+  const telemetry = parseDemoTelemetry(rawDoc._telemetry);
+  const cleanDoc = parsePixelDoc(rawDoc);
+  return {
+    ...state,
+    guide: {
+      ...state.guide,
+      doc: cleanDoc,
+      telemetry,
+    },
+  };
+}
+
 export async function liveState(fresh = false): Promise<EventState> {
   if (!fresh && liveCache && Date.now() - liveCache.at < LIVE_TTL_MS) return liveCache.state;
   const eventId = await currentEventId();
   const { data } = check(await db().rpc("live_state", { p_event_id: eventId }), "live state");
   if (!data) throw new HttpError(503, "The event is not configured yet.");
-  const state = data as EventState;
+  const state = normalizeGuide(data as EventState);
   liveCache = { state, at: Date.now() };
   return state;
 }

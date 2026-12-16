@@ -25,6 +25,7 @@ export function Toolbar({
   groupTool,
   onSelect,
   kit,
+  hostTool,
 }: {
   tool: ToolId;
   /** Last tool used in each group. */
@@ -32,6 +33,8 @@ export function Toolbar({
   onSelect: (id: ToolId) => void;
   /** Category kit: its tools are added as an extra, colour-marked group. */
   kit?: { title: string; accent: string; tools: ToolGroup["tools"] } | null;
+  /** Tool currently active on the host's live demo canvas (highlighted for learners). */
+  hostTool?: ToolId | null;
 }) {
   const groups: ToolGroup[] = kit ? [...TOOL_GROUPS, { id: "kit", title: kit.title, tools: kit.tools }] : TOOL_GROUPS;
   const [open, setOpen] = useState<Open | null>(null);
@@ -186,6 +189,9 @@ export function Toolbar({
         const multi = g.tools.length > 1;
         const expanded = open?.group.id === g.id;
         const isKit = g.id === "kit" && kit;
+        const hostSubTool = hostTool ? (g.tools.find((x) => x.id === hostTool) ?? null) : null;
+        const isHostGroup = !!hostSubTool;
+        const displayTool = isHostGroup && !active && hostSubTool ? hostSubTool : t;
         return (
           <button
             key={g.id}
@@ -193,7 +199,7 @@ export function Toolbar({
             aria-pressed={active}
             aria-haspopup={multi ? "menu" : undefined}
             aria-expanded={multi ? expanded : undefined}
-            title={`${t.label}${t.key ? ` (${t.key})` : ""}${multi ? ` — right-click (or click again) for more ${g.title.toLowerCase()}` : ""}`}
+            title={`${isHostGroup && hostSubTool ? `HOST IS USING: ${hostSubTool.label}${hostSubTool.key ? ` (${hostSubTool.key})` : ""} — ` : ""}${displayTool.label}${displayTool.key ? ` (${displayTool.key})` : ""}${multi ? ` — right-click (or click again) for more ${g.title.toLowerCase()}` : ""}`}
             onClick={(e) => {
               if (press.current?.fired) {
                 press.current = null;
@@ -202,7 +208,7 @@ export function Toolbar({
               if (active && multi) {
                 if (expanded) close(false);
                 else openMenu(g, e.currentTarget);
-              } else onSelect(t.id);
+              } else onSelect(displayTool.id);
             }}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -242,21 +248,31 @@ export function Toolbar({
             className={`relative flex min-h-[2.95rem] w-[4rem] shrink-0 select-none flex-col items-center justify-center gap-1 border-[3px] border-ink px-0.5 py-1 text-[0.6rem] font-semibold leading-none transition-transform duration-75 [-webkit-touch-callout:none] ${
               active
                 ? "translate-x-[2px] translate-y-[2px] bg-cyan text-ink shadow-[1px_1px_0_#0b0820]"
-                : "bg-cream text-ink shadow-[3px_3px_0_#0b0820] hover:-translate-x-px hover:-translate-y-px"
-            } ${isKit ? "lg:mt-1.5" : ""} ${isKit && !active ? "kit-tint-35" : ""}`}
+                : isHostGroup
+                  ? "bg-sun/95 text-ink hover:-translate-x-px hover:-translate-y-px"
+                  : "bg-cream text-ink shadow-[3px_3px_0_#0b0820] hover:-translate-x-px hover:-translate-y-px"
+            } ${isHostGroup ? "host-tool-spotlight" : ""} ${isKit ? "lg:mt-1.5" : ""} ${isKit && !active ? "kit-tint-35" : ""}`}
             // Kit tools wear the category colour (with solid fallback for iOS < 16.2).
             style={isKit ? ({ background: active ? kit.accent : undefined, "--kit-accent": kit.accent } as React.CSSProperties) : undefined}
           >
-            {isKit && (
+            {isHostGroup && (
+              <span
+                className="font-pixel absolute -top-2 left-0.5 z-10 border border-ink bg-magenta px-1 text-[0.5rem] font-bold leading-tight text-ink shadow-[1px_1px_0_#0b0820]"
+                aria-hidden
+              >
+                HOST
+              </span>
+            )}
+            {isKit && !isHostGroup && (
               <span className="font-pixel absolute -top-2 left-0.5 border border-ink bg-ink px-0.5 text-[0.5rem] leading-none text-cream" aria-hidden>
                 KIT
               </span>
             )}
-            <PixelIcon name={t.icon} size={20} />
-            <span className="max-w-full truncate">{t.label}</span>
-            {t.key && (
+            <PixelIcon name={displayTool.icon} size={20} />
+            <span className="max-w-full truncate">{displayTool.label}</span>
+            {displayTool.key && (
               <span className="absolute right-0.5 top-0 font-mono text-[0.55rem] text-muted" aria-hidden>
-                {t.key}
+                {displayTool.key}
               </span>
             )}
             {multi && (
@@ -281,6 +297,7 @@ export function Toolbar({
             {open.group.tools.map((t) => {
               const checked = t.id === current(open.group).id;
               const hot = hovered === t.id;
+              const isHostItem = hostTool === t.id;
               return (
                 <li key={t.id}>
                   <button
@@ -294,13 +311,20 @@ export function Toolbar({
                       choose(t.id);
                     }}
                     className={`flex w-full items-start gap-2.5 px-2 py-2 text-left focus-visible:outline-3 focus-visible:outline-cyan ${
-                      hot ? "bg-magenta" : checked ? "bg-cyan" : "hover:bg-cream-2"
+                      hot ? "bg-magenta" : checked ? "bg-cyan" : isHostItem ? "bg-sun/55 hover:bg-sun/80" : "hover:bg-cream-2"
                     }`}
                   >
                     <PixelIcon name={t.icon} size={20} className="mt-0.5" />
                     <span className="min-w-0 flex-1">
-                      <span className="font-pixel flex items-center justify-between text-sm font-semibold">
-                        {t.label}
+                      <span className="font-pixel flex items-center justify-between gap-1 text-sm font-semibold">
+                        <span className="flex items-center gap-1.5">
+                          {t.label}
+                          {isHostItem && (
+                            <span className="border border-ink bg-magenta px-1 text-[0.55rem] font-bold text-ink">
+                              HOST
+                            </span>
+                          )}
+                        </span>
                         {t.key && <kbd className="border border-ink bg-white px-1 font-mono text-[0.65rem]">{t.key}</kbd>}
                       </span>
                       <span className="mt-0.5 line-clamp-2 block text-[0.7rem] leading-snug text-muted">{t.hint}</span>
