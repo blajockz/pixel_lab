@@ -59,6 +59,8 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
   const [history, setHistory] = useState<DemoLearningEntry[]>(() => guide.telemetry?.history ?? []);
   const historyRef = useRef<DemoLearningEntry[]>(history);
   const stepRef = useRef<number>(step);
+  const guideActiveRef = useRef<boolean>(guide.active);
+  const serverToolRef = useRef<string | null>(guide.telemetry?.current.tool ?? null);
   const latestSnapRef = useRef<EditorDemoSnapshot | null>(null);
   const prevSnapRef = useRef<EditorDemoSnapshot | null>(null);
   const [currentSnapshot, setCurrentSnapshot] = useState<DemoCurrentState | null>(() => guide.telemetry?.current ?? null);
@@ -69,6 +71,11 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
+  const serverTool = guide.telemetry?.current.tool ?? null;
+  useEffect(() => {
+    guideActiveRef.current = guide.active;
+    serverToolRef.current = serverTool;
+  }, [guide.active, serverTool]);
 
   const buildCurrent = useCallback((snap: EditorDemoSnapshot, demoStepIndex = stepRef.current): DemoCurrentState => {
     const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
@@ -127,12 +134,14 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
 
       const { settings, detail } = summarizeToolSettings(snap.tool, snap.options);
 
-      // Initial mount: seed current state without spamming an extra history entry if one already exists.
+      // Initial mount: seed current state, and if the guide is already live while
+      // the server lacks or has a different tool, publish immediately so users see it.
       if (!prev) {
         const current = buildCurrent(snap);
         setCurrentSnapshot(current);
-        if (historyRef.current.length === 0) {
-          const seeded = appendLearningEvent([], {
+        let nextHistory = historyRef.current;
+        if (nextHistory.length === 0) {
+          nextHistory = appendLearningEvent([], {
             kind: "tool",
             tool: snap.tool,
             symmetry: snap.symmetry,
@@ -141,8 +150,11 @@ export function GuidePanel({ state, run }: { state: EventState; run: (p: StatePa
             detail,
             settings,
           });
-          historyRef.current = seeded;
-          setHistory(seeded);
+          historyRef.current = nextHistory;
+          setHistory(nextHistory);
+        }
+        if (guideActiveRef.current && serverToolRef.current !== snap.tool) {
+          publishTelemetry(snap, nextHistory);
         }
         return;
       }

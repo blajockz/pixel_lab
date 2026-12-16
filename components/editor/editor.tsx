@@ -144,6 +144,8 @@ export type EditorProps = {
   category?: CategoryId | null;
   /** Tool currently active in the host's live demo (highlighted on the participant's toolbar). */
   hostTool?: ToolId | null;
+  /** Optional floating HUD overlay rendered over the top corner of the canvas viewport. */
+  canvasOverlay?: React.ReactNode;
   /** Imperative ref so the studio can apply a 1-click "Match host tool" preset. */
   syncRef?: React.RefObject<EditorSyncHandle | null>;
   /** Fires whenever the host changes tool, options, symmetry, palette preset, or colours. */
@@ -171,6 +173,7 @@ export function Editor({
   menuExtras,
   category,
   hostTool,
+  canvasOverlay,
   syncRef,
   onDemoStateChange,
   onDemoAction,
@@ -721,6 +724,11 @@ export function Editor({
         {notice}
 
         <div className="panel-dark grid-bg relative h-[min(100vw,62dvh)] min-h-[18rem] lg:h-auto lg:min-h-0 lg:flex-1">
+          {canvasOverlay && (
+            <div className="pointer-events-none absolute left-2 top-2 right-2 z-20 flex flex-wrap items-start justify-between gap-2">
+              {canvasOverlay}
+            </div>
+          )}
           <CanvasView
             ref={canvasRef}
             doc={doc}

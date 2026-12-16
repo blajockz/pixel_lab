@@ -26,6 +26,72 @@ export type HostMatchPayload = {
 };
 
 /**
+ * Compact floating HUD chip pinned over the top-left of the participant's canvas
+ * while the host demo is live, so learners immediately see when the host switches
+ * tools (e.g. Pencil -> Line) without taking their eyes off the canvas.
+ */
+export function HostToolCanvasBadge({
+  telemetry,
+  onMatchHost,
+}: {
+  telemetry: DemoTelemetry | null | undefined;
+  onMatchHost: (payload: HostMatchPayload) => void;
+}) {
+  const current = telemetry?.current;
+  if (!current) return null;
+  const info = toolInfo(current.tool);
+  return (
+    <div
+      key={`${current.tool}-${current.detail}-${current.symmetry}`}
+      className="pop-in pointer-events-auto inline-flex max-w-full flex-wrap items-center gap-1.5 border-[3px] border-ink bg-night-2/95 px-2.5 py-1 text-xs text-cream shadow-[4px_4px_0_#0b0820] backdrop-blur-[2px]"
+      role="status"
+      aria-live="polite"
+    >
+      <span className="inline-block h-2 w-2 shrink-0 animate-pulse bg-magenta" aria-hidden />
+      <span className="font-pixel text-[0.65rem] uppercase text-cyan">Host:</span>
+      <span className="inline-flex items-center gap-1 font-pixel text-sm font-bold text-sun">
+        <PixelIcon name={info.icon} size={14} />
+        {info.label}
+      </span>
+      {info.key && (
+        <kbd className="border border-ink bg-cream px-1 font-mono text-[0.62rem] font-bold text-ink">
+          {info.key}
+        </kbd>
+      )}
+      {current.detail && <span className="text-[0.68rem] text-lilac">· {current.detail}</span>}
+      {current.symmetry !== "none" && (
+        <span className="badge !bg-sun !py-0 !text-[0.62rem] !text-ink">
+          {SYMMETRY_LABEL[current.symmetry]}
+        </span>
+      )}
+      <span
+        className="inline-block h-3.5 w-3.5 shrink-0 border border-ink"
+        style={{ background: current.primary }}
+        title={current.primary.toUpperCase()}
+        aria-hidden
+      />
+      <button
+        type="button"
+        className="btn btn-sm btn-magenta !min-h-6 !px-1.5 !py-0 !text-[0.65rem]"
+        onClick={() =>
+          onMatchHost({
+            tool: current.tool,
+            settings: current.settings,
+            symmetry: current.symmetry,
+            preset: current.paletteId,
+            primary: current.primary,
+            secondary: current.secondary,
+            label: `${info.label}${info.key ? ` (${info.key})` : ""}`,
+          })
+        }
+      >
+        Use
+      </button>
+    </div>
+  );
+}
+
+/**
  * Compact live Host Demo HUD shown right above the participant's canvas while
  * the host's demo is active:
  *   - Shows what tool, shortcut, settings, symmetry & colour the host is using RIGHT NOW
@@ -60,19 +126,26 @@ export function DemoLiveBanner({
   const newestSeq = newestEntry?.seq ?? 0;
 
   // Brief non-blocking callout when the host switches to a new tool / action / step.
+  // Keyed purely on `newestSeq` so drawing strokes with the same tool (incrementing `uses`)
+  // never cancel the callout before it finishes showing.
   const [calloutEntry, setCalloutEntry] = useState<DemoLearningEntry | null>(null);
+  const newestEntryRef = useRef<DemoLearningEntry | null>(newestEntry);
+  useEffect(() => {
+    newestEntryRef.current = newestEntry;
+  });
   const lastSeenSeq = useRef<number>(newestSeq);
   useEffect(() => {
-    if (!newestEntry || newestSeq === 0) return;
-    if (newestSeq === lastSeenSeq.current) return;
+    if (newestSeq === 0 || newestSeq === lastSeenSeq.current) return;
     lastSeenSeq.current = newestSeq;
-    const show = setTimeout(() => setCalloutEntry(newestEntry), 0);
-    const hide = setTimeout(() => setCalloutEntry((cur) => (cur?.seq === newestSeq ? null : cur)), 4500);
+    const entry = newestEntryRef.current;
+    if (!entry) return;
+    const show = setTimeout(() => setCalloutEntry(entry), 0);
+    const hide = setTimeout(() => setCalloutEntry((cur) => (cur?.seq === newestSeq ? null : cur)), 5500);
     return () => {
       clearTimeout(show);
       clearTimeout(hide);
     };
-  }, [newestEntry, newestSeq]);
+  }, [newestSeq]);
 
   const calloutDesc = calloutEntry ? describeLearningEntry(calloutEntry) : null;
   const trailPreview = history.slice(-8);
@@ -87,10 +160,11 @@ export function DemoLiveBanner({
           </span>
 
           {current && currentTool ? (
-            <div className="flex flex-wrap items-center gap-1.5 border-2 border-magenta bg-night-3 px-2 py-0.5 text-cream shadow-[2px_2px_0_#0b0820]">
-              <span className="font-pixel text-[0.65rem] font-bold text-magenta">HOST NOW</span>
-              <span className="inline-flex items-center gap-1 font-pixel text-sm font-bold text-sun">
-                <PixelIcon name={currentTool.icon} size={14} />
+            <div className="flex flex-wrap items-center gap-1.5 border-[3px] border-ink bg-sun px-2 py-0.5 text-ink shadow-[2px_2px_0_#0b0820]">
+              <span className="inline-block h-2 w-2 animate-pulse rounded-none bg-magenta outline outline-1 outline-ink" aria-hidden />
+              <span className="font-pixel text-[0.68rem] font-bold uppercase">Host tool:</span>
+              <span className="inline-flex items-center gap-1 font-pixel text-sm font-bold">
+                <PixelIcon name={currentTool.icon} size={15} />
                 {currentTool.label}
               </span>
               {currentTool.key && (
@@ -98,9 +172,9 @@ export function DemoLiveBanner({
                   {currentTool.key}
                 </kbd>
               )}
-              {current.detail && <span className="text-[0.7rem] text-cyan">· {current.detail}</span>}
+              {current.detail && <span className="font-semibold text-ink/80">· {current.detail}</span>}
               {current.symmetry !== "none" && (
-                <span className="badge !bg-sun !py-0 !text-[0.65rem] !text-ink">
+                <span className="badge !bg-cyan !py-0 !text-[0.65rem] !text-ink">
                   Mirror: {SYMMETRY_LABEL[current.symmetry]}
                 </span>
               )}
@@ -115,7 +189,7 @@ export function DemoLiveBanner({
               </button>
               <button
                 type="button"
-                className="btn btn-sm btn-magenta !min-h-6 !px-2 !py-0 !text-[0.7rem]"
+                className="btn btn-sm btn-primary !min-h-6 !px-2 !py-0 !text-[0.7rem]"
                 title={`Switch your editor to ${currentTool.label} with the host's settings and colour`}
                 onClick={() =>
                   onMatchHost({
@@ -129,7 +203,7 @@ export function DemoLiveBanner({
                   })
                 }
               >
-                Use this tool
+                Use {currentTool.label}
               </button>
             </div>
           ) : latest ? (
